@@ -24,6 +24,10 @@ pnpm monorepo，共六个包：
 - **[AI 模型提供者](docs/ai-model-provider.md)** — 内置/社区 AI provider 与 ONNX 插件
 - **[村规扩展指南](docs/house-rules-extension-guide.md)** — `HouseRules`、规则注册表和新增村规步骤
 
+设计文档：
+
+- **[UNO Flip 模式设计](docs/uno-flip-mode-design.md)** — 双面牌数据模型、翻面机制、可见性协议、村规兼容矩阵、分阶段实施计划
+
 不存在单独的通用“前端规范”“后端规范”或“插件扩展规范”；不要引用已经删除的旧指南。
 
 ## 架构概览
