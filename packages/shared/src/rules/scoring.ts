@@ -1,12 +1,16 @@
 import type { Card } from '../types/card.js';
-import type { Player } from '../types/game.js';
+import type { GameMode, Player } from '../types/game.js';
 import { getCardScore } from '../constants/scoring.js';
 
-export function calculateRoundScore(hand: readonly Card[]): number {
-  return hand.reduce((sum, card) => sum + getCardScore(card), 0);
+export function calculateRoundScore(hand: readonly Card[], mode: GameMode = 'classic'): number {
+  return hand.reduce((sum, card) => sum + getCardScore(card, mode), 0);
 }
 
-export function calculateRoundScores(players: readonly Player[], winnerId: string): Record<string, number> {
+export function calculateRoundScores(
+  players: readonly Player[],
+  winnerId: string,
+  mode: GameMode = 'classic',
+): Record<string, number> {
   if (!players.some(player => player.id === winnerId)) {
     throw new Error(`Cannot calculate round scores for unknown winner: ${winnerId}`);
   }
@@ -17,7 +21,7 @@ export function calculateRoundScores(players: readonly Player[], winnerId: strin
     if (player.id === winnerId) {
       scores[player.id] = 0;
     } else {
-      const handScore = calculateRoundScore(player.hand);
+      const handScore = calculateRoundScore(player.hand, mode);
       winnerPoints += handScore;
       scores[player.id] = 0;
     }

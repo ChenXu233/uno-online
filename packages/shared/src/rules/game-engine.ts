@@ -1,7 +1,13 @@
 import type { GameState, GameAction, DrawSide } from '../types/game.js';
-import type { Color } from '../types/card.js';
+import type { Card, Color } from '../types/card.js';
+import { colorsForSide, getEffectiveColor, isWildCard } from '../types/card.js';
 import { reshuffleSideFromDiscard } from './deck.js';
-import { canPlayCard, isValidWildDrawFour, canRespondToDrawStack as canRespondToDrawStackPure } from './validation.js';
+import { flipAll } from './flip.js';
+import {
+  canPlayCard,
+  isValidWildDrawPenalty,
+  canRespondToDrawStack as canRespondToDrawStackPure,
+} from './validation.js';
 import { getNextAliveIndex, countAlivePlayers, reverseDirection } from './turn.js';
 import { calculateRoundScores } from './scoring.js';
 import { UNO_PENALTY_CARDS } from '../constants/scoring.js';
@@ -17,6 +23,10 @@ export const PENALTY_STATE_DEFAULTS = {
     sourcePlayerId: string | null;
   }[],
   pendingRevengeDraws: 0,
+  // Wild Draw Color 的条件式罚摸（Flip）。清空罚摸状态时必须一起复位。
+  pendingPenaltyUntilColor: null,
+  pendingPenaltyUntilColorDrawn: 0,
+  pendingPenaltyExtra: 0,
   pendingDrawPlayerId: null,
   drawStack: 0,
 } as const;
@@ -42,7 +52,7 @@ export function isStuckAtHandLimit(state: GameState): boolean {
   if (!player || player.hand.length < limit) return false;
   const topCard = state.discardPile[state.discardPile.length - 1];
   if (!topCard || !state.currentColor) return true;
-  return !player.hand.some(card => canPlayCard(card, topCard, state.currentColor!));
+  return !player.hand.some(card => canPlayCard(card, topCard, state.currentColor!, state.settings.houseRules));
 }
 
 /**
@@ -55,7 +65,10 @@ export function isStuckAtHandLimit(state: GameState): boolean {
  */
 function isPassStalemate(state: GameState): boolean {
   if (state.phase !== 'playing') return false;
+  // 条件式罚摸（Wild Draw Color）期间 pendingPenaltyDraws 恒为 1，这里再显式挡一次：
+  // 「摸到指定色为止」还没结束时既不能判玩家卡死，也不能自动跳过该回合。
   if (state.pendingPenaltyDraws > 0 || state.drawStack > 0) return false;
+  if ((state.pendingPenaltyUntilColor ?? null) !== null) return false;
   // A successful draw followed by PASS still advances the turn and therefore
   // makes progress, even when that draw happened to exhaust the final source.
   if (
@@ -73,7 +86,9 @@ function isPassStalemate(state: GameState): boolean {
   if (
     activePlayers.some(player =>
       player.hand.some(
-        card => canPlayCard(card, topCard, state.currentColor!) && !isFinishRestrictedLastCard(state, player, card),
+        card =>
+          canPlayCard(card, topCard, state.currentColor!, state.settings.houseRules) &&
+          !isFinishRestrictedLastCard(state, player, card),
       ),
     )
   ) {
@@ -93,9 +108,17 @@ function isFinishRestrictedLastCard(
 ): boolean {
   if (player.hand.length !== 1) return false;
   const hr = state.settings.houseRules;
+  // 与 finish-restrictions 村规保持同一套判定：Wild 类含 Flip 的万能罚摸牌，
+  // 「功能牌」含 Flip 的 +1 / +5（设计文档 §10.2）。
   return (
-    (hr.noWildFinish && (card.type === 'wild' || card.type === 'wild_draw_four')) ||
-    (hr.noFunctionCardFinish && (card.type === 'draw_two' || card.type === 'wild_draw_four'))
+    (hr.noWildFinish && isWildCard(card)) ||
+    (hr.noFunctionCardFinish &&
+      (card.type === 'draw_two' ||
+        card.type === 'wild_draw_four' ||
+        card.type === 'draw_one' ||
+        card.type === 'draw_five' ||
+        card.type === 'wild_draw_two' ||
+        card.type === 'wild_draw_color'))
   );
 }
 
@@ -105,7 +128,9 @@ function currentPlayerHasPlayableCard(state: GameState): boolean {
   if (!player || !topCard || !state.currentColor) return false;
 
   return player.hand.some(
-    card => canPlayCard(card, topCard, state.currentColor!) && !isFinishRestrictedLastCard(state, player, card),
+    card =>
+      canPlayCard(card, topCard, state.currentColor!, state.settings.houseRules) &&
+      !isFinishRestrictedLastCard(state, player, card),
   );
 }
 
@@ -155,7 +180,7 @@ export function checkRoundEnd(state: GameState, playerId: string): GameState {
   }
   if (player.hand.length > 0) return state;
 
-  const scores = calculateRoundScores(state.players, playerId);
+  const scores = calculateRoundScores(state.players, playerId, state.settings.gameMode);
   // Add round scores to cumulative player scores
   const players = state.players.map(p => {
     const roundScore = scores[p.id];
@@ -219,7 +244,7 @@ function hasPlayableCardForUnoCall(state: GameState, player: GameState['players'
     return player.hand.some(card => canRespondToDrawStack(state, card.id));
   }
 
-  return player.hand.some(card => canPlayCard(card, topCard, state.currentColor!));
+  return player.hand.some(card => canPlayCard(card, topCard, state.currentColor!, state.settings.houseRules));
 }
 
 export function startPenaltyDraw(
@@ -228,8 +253,11 @@ export function startPenaltyDraw(
   count: number,
   nextPlayerIndex: number,
   sourcePlayerId: string | null = null,
+  untilColor: Color | null = null,
+  extra = 0,
 ): GameState {
-  if (count <= 0) return state;
+  // 条件式罚摸（摸到指定色为止）用 count=1 表示「至少还要再摸一张」
+  if (count <= 0 && !untilColor) return state;
   const playerIdx = playerIndex(state, playerId);
   if (playerIdx === -1) {
     throw new Error(`Cannot start a penalty for unknown player: ${playerId}`);
@@ -240,7 +268,10 @@ export function startPenaltyDraw(
   if (shouldQueue) {
     return {
       ...state,
-      pendingPenaltyQueue: [...state.pendingPenaltyQueue, { playerId, count, nextPlayerIndex, sourcePlayerId }],
+      pendingPenaltyQueue: [
+        ...state.pendingPenaltyQueue,
+        { playerId, count, nextPlayerIndex, sourcePlayerId, untilColor, extra },
+      ],
     };
   }
 
@@ -248,17 +279,55 @@ export function startPenaltyDraw(
     ...state,
     phase: 'playing',
     currentPlayerIndex: playerIdx,
-    pendingPenaltyDraws: count,
+    pendingPenaltyDraws: untilColor ? 1 : count,
     pendingPenaltyNextPlayerIndex: nextPlayerIndex,
     pendingPenaltySourcePlayerId: sourcePlayerId,
+    pendingPenaltyUntilColor: untilColor,
+    pendingPenaltyUntilColorDrawn: 0,
+    pendingPenaltyExtra: extra,
     pendingPenaltyQueue: state.pendingPenaltyQueue,
   };
+}
+
+/** 一直摸到抽出指定颜色为止（Wild Draw Color），命中后再追加摸 `extra` 张。 */
+export function startPenaltyDrawUntilColor(
+  state: GameState,
+  playerId: string,
+  color: Color,
+  nextPlayerIndex: number,
+  sourcePlayerId: string | null = null,
+  extra = 0,
+): GameState {
+  return startPenaltyDraw(state, playerId, 1, nextPlayerIndex, sourcePlayerId, color, extra);
 }
 
 function finishPenaltyDrawIfNeeded(
   state: GameState,
   lastAction: Extract<GameAction, { type: 'DRAW_CARD' }>,
+  drawnCard?: Card,
 ): GameState {
+  const untilColor = state.pendingPenaltyUntilColor ?? null;
+  if (untilColor) {
+    const matched = drawnCard !== undefined && getEffectiveColor(drawnCard) === untilColor;
+    // 村规「摸色上限」：摸满 N 张就停，防止摸爆（默认 null = 无上限）
+    const cap = state.settings.houseRules.flipDrawColorCap;
+    const drawnSoFar = (state.pendingPenaltyUntilColorDrawn ?? 0) + 1;
+    const capReached = cap !== null && drawnSoFar >= cap;
+    // 终止条件（设计文档 §4.3）：两个牌堆 + 弃牌堆全部耗尽仍未摸到目标色时，
+    // 必须停止罚摸并推进轮次；否则这一回合永远轮不到下一位。
+    if (!matched && !capReached && hasCardsAvailable(state)) {
+      return { ...state, pendingPenaltyDraws: 1, pendingPenaltyUntilColorDrawn: drawnSoFar, lastAction };
+    }
+    // 命中目标色（或牌堆耗尽 / 摸到上限）：转入追加罚摸。+1 抵掉下面这一次扣减。
+    state = {
+      ...state,
+      pendingPenaltyUntilColor: null,
+      pendingPenaltyUntilColorDrawn: 0,
+      pendingPenaltyExtra: 0,
+      pendingPenaltyDraws: (state.pendingPenaltyExtra ?? 0) + 1,
+    };
+  }
+
   const remaining = state.pendingPenaltyDraws;
   if (remaining <= 0) return state;
 
@@ -285,7 +354,9 @@ function finishPenaltyDrawIfNeeded(
       nextPenalty.playerId,
       nextPenalty.count,
       nextPenalty.nextPlayerIndex,
-      nextPenalty.sourcePlayerId,
+      nextPenalty.sourcePlayerId ?? null,
+      nextPenalty.untilColor ?? null,
+      nextPenalty.extra ?? 0,
     );
   }
 
@@ -298,6 +369,9 @@ function finishPenaltyDrawIfNeeded(
     pendingPenaltyDraws: 0,
     pendingPenaltyNextPlayerIndex: null,
     pendingPenaltySourcePlayerId: null,
+    pendingPenaltyUntilColor: null,
+    pendingPenaltyUntilColorDrawn: 0,
+    pendingPenaltyExtra: 0,
     pendingPenaltyQueue: [],
     currentPlayerIndex: state.pendingPenaltyNextPlayerIndex,
     lastAction,
@@ -325,7 +399,9 @@ export function drainPenaltyQueue(state: GameState): GameState {
     next!.playerId,
     next!.count,
     next!.nextPlayerIndex,
-    next!.sourcePlayerId,
+    next!.sourcePlayerId ?? null,
+    next!.untilColor ?? null,
+    next!.extra ?? 0,
   );
 }
 
@@ -333,7 +409,9 @@ function withChosenColorOnTopDiscard(state: GameState, color: Color): GameState 
   const discardPile = [...state.discardPile];
   const topCard = discardPile[discardPile.length - 1];
 
-  if (topCard?.type !== 'wild' && topCard?.type !== 'wild_draw_four') {
+  // 保留 main 的失败即抛：选色阶段一定有一张万能牌在弃牌堆顶。
+  // 判据按 isWildCard 泛化，Wild Draw Two / Wild Draw Color 也要能定色。
+  if (!topCard || !isWildCard(topCard)) {
     throw new Error('Color selection is missing a wild card on top of the discard pile');
   }
   discardPile[discardPile.length - 1] = { ...topCard, chosenColor: color };
@@ -344,7 +422,8 @@ function withChosenColorOnTopDiscard(state: GameState, color: Color): GameState 
 function getWildDrawFourChallengeColor(state: GameState): Color {
   const discardLen = state.discardPile.length;
   const topCard = state.discardPile[discardLen - 1];
-  if (topCard?.type !== 'wild_draw_four' || topCard.chosenColor === undefined) {
+  // 质疑只发生在万能罚摸牌上：经典 +4、Flip 的万能 +2 / 万能摸色。
+  if (!topCard || !isWildCard(topCard) || topCard.chosenColor === undefined) {
     throw new Error('Wild Draw Four challenge is missing its played card and chosen color');
   }
   if (discardLen < 2) {
@@ -352,7 +431,7 @@ function getWildDrawFourChallengeColor(state: GameState): Color {
   }
 
   const prevCard = state.discardPile[discardLen - 2]!;
-  if (prevCard.type === 'wild' || prevCard.type === 'wild_draw_four') {
+  if (isWildCard(prevCard)) {
     if (prevCard.chosenColor === undefined) {
       throw new Error('Wild Draw Four challenge is missing the previous wild color');
     }
@@ -386,7 +465,7 @@ function handlePlayCard(state: GameState, action: Extract<GameAction, { type: 'P
   const topCard = state.discardPile[state.discardPile.length - 1]!;
 
   // Validate the play
-  if (!canPlayCard(card, topCard, state.currentColor!)) return state;
+  if (!canPlayCard(card, topCard, state.currentColor!, state.settings.houseRules)) return state;
 
   // Remove card from hand
   const newHand = [...actingPlayer.hand.slice(0, cardIdx), ...actingPlayer.hand.slice(cardIdx + 1)];
@@ -451,16 +530,46 @@ function handlePlayCard(state: GameState, action: Extract<GameAction, { type: 'P
       break;
     }
 
-    case 'draw_two': {
+    case 'draw_two':
+    case 'draw_one':
+    case 'draw_five': {
+      const count = card.type === 'draw_one' ? 1 : card.type === 'draw_five' ? 5 : 2;
       const nextIdx = getNextAliveIndex(state.players, actingPlayerIdx, state.direction);
       const nextPlayerId = state.players[nextIdx]!.id;
       newState = startPenaltyDraw(
         { ...newState, currentColor: card.color },
         nextPlayerId,
-        2,
+        count,
         getNextAliveIndex(state.players, actingPlayerIdx, state.direction, 1),
         actingPlayer.id,
       );
+      break;
+    }
+
+    case 'skip_everyone': {
+      // 所有人跳过，轮次回到出牌者本人
+      newState = {
+        ...newState,
+        currentColor: card.color,
+        currentPlayerIndex: actingPlayerIdx,
+      };
+      break;
+    }
+
+    case 'flip': {
+      // 设计文档 §4.4：先让 Flip 卡自身的颜色生效，再执行整局翻面事务（§4.2）。
+      // flipAll 会按「弃牌堆整体反转后的新顶牌」重算 currentColor；翻面前的 currentColor
+      // 只影响村规「翻面保留颜色」的对位色映射。
+      newState = flipAll({ ...newState, currentColor: card.color });
+      if (newState.currentColor === null) {
+        // 翻面后的新顶牌是万能牌——由打出 Flip 的玩家指定颜色（设计文档 §4.2）
+        newState = { ...newState, phase: 'choosing_color', currentPlayerIndex: actingPlayerIdx };
+      } else {
+        newState = {
+          ...newState,
+          currentPlayerIndex: getNextAliveIndex(newState.players, actingPlayerIdx, newState.direction),
+        };
+      }
       break;
     }
 
@@ -474,7 +583,9 @@ function handlePlayCard(state: GameState, action: Extract<GameAction, { type: 'P
       break;
     }
 
-    case 'wild_draw_four': {
+    case 'wild_draw_four':
+    case 'wild_draw_two':
+    case 'wild_draw_color': {
       const nextIdx = getNextAliveIndex(state.players, actingPlayerIdx, state.direction);
       const nextPlayerId = state.players[nextIdx]!.id;
       newState = {
@@ -498,7 +609,12 @@ function handleDrawCard(state: GameState, action: Extract<GameAction, { type: 'D
 
   const newState = drawCards(state, action.playerId, 1, action.side);
   if (state.pendingPenaltyDraws > 0) {
-    return finishPenaltyDrawIfNeeded(newState, action);
+    // 条件式罚摸要检查「本次真正摸到的那张牌」。牌堆全空时 drawCards 不会摸牌，
+    // 因此必须按手牌长度变化判断，不能直接取手里最后一张。
+    const handBefore = state.players.find(p => p.id === action.playerId)?.hand.length ?? 0;
+    const handAfter = newState.players.find(p => p.id === action.playerId)?.hand ?? [];
+    const drawnCard = handAfter.length > handBefore ? handAfter[handAfter.length - 1] : undefined;
+    return finishPenaltyDrawIfNeeded(newState, action, drawnCard);
   }
   return { ...newState, lastAction: action };
 }
@@ -506,6 +622,11 @@ function handleDrawCard(state: GameState, action: Extract<GameAction, { type: 'D
 function handlePass(state: GameState, action: Extract<GameAction, { type: 'PASS' }>): GameState {
   if (state.phase !== 'playing') return state;
   if (action.playerId !== currentPlayerId(state)) return state;
+
+  // 条件式罚摸必须继续摸牌直到命中目标色（或牌堆耗尽），期间不允许用 PASS 逃出罚摸。
+  // 这不会造成死锁：罚摸期间手牌上限村规让路，DRAW_CARD 始终可用，
+  // 而牌堆耗尽时 finishPenaltyDrawIfNeeded 会在下一次摸牌里收尾并推进轮次。
+  if ((state.pendingPenaltyUntilColor ?? null) !== null) return state;
 
   const noCards = !hasCardsAvailable(state);
   const completedDraw = state.lastAction?.type === 'DRAW_CARD' && state.lastAction.playerId === action.playerId;
@@ -552,13 +673,16 @@ function handlePass(state: GameState, action: Extract<GameAction, { type: 'PASS'
 function handleChooseColor(state: GameState, action: Extract<GameAction, { type: 'CHOOSE_COLOR' }>): GameState {
   if (state.phase !== 'choosing_color') return state;
   if (action.playerId !== currentPlayerId(state)) return state;
+  // 选色必须属于当前生效的那一面，否则会把 currentColor 设成场上根本不存在的颜色
+  if (!colorsForSide(state.flipSide).includes(action.color)) return state;
 
   const colorState = withChosenColorOnTopDiscard(state, action.color);
 
   if (colorState.pendingDrawPlayerId !== null) {
     const topCard = colorState.discardPile[colorState.discardPile.length - 1];
-    if (topCard?.type !== 'wild_draw_four') {
-      throw new Error('Wild Draw Four challenge target exists without a Wild Draw Four');
+    // 带质疑目标的一定是万能罚摸牌（经典 +4、Flip 万能 +2 / 万能摸色）
+    if (!topCard || !isWildCard(topCard) || topCard.type === 'wild') {
+      throw new Error('Wild draw challenge target exists without a wild draw card');
     }
     // wild_draw_four: move to challenging phase
     return {
@@ -579,6 +703,36 @@ function handleChooseColor(state: GameState, action: Extract<GameAction, { type:
   }
 }
 
+/**
+ * 万能罚摸牌的质疑罚则。经典与 Flip 的数值不同（Mattel GDR44）：
+ *
+ * | 卡 | 接受 / 质疑成功（出牌者受罚） | 质疑失败（质疑者受罚） |
+ * |----|------------------------------|------------------------|
+ * | Wild Draw Four（经典） | 4 | 6 |
+ * | Wild Draw Two（Flip）  | 2 | 2 + 2 = 4 |
+ * | Wild Draw Color（Flip）| 摸到指定色 | 摸到指定色 + 2 |
+ */
+interface WildDrawPenalty {
+  /** 固定张数；条件式罚摸时为 1（配合 untilColor） */
+  accepted: number;
+  challengeFailed: number;
+  untilColor: boolean;
+  /** 条件式罚摸命中目标色后的追加张数 */
+  acceptedExtra: number;
+  challengeFailedExtra: number;
+}
+
+function getWildDrawPenalty(state: GameState): WildDrawPenalty {
+  const topCard = state.discardPile[state.discardPile.length - 1];
+  if (topCard?.type === 'wild_draw_color') {
+    return { accepted: 1, challengeFailed: 1, untilColor: true, acceptedExtra: 0, challengeFailedExtra: 2 };
+  }
+  if (topCard?.type === 'wild_draw_two') {
+    return { accepted: 2, challengeFailed: 4, untilColor: false, acceptedExtra: 0, challengeFailedExtra: 0 };
+  }
+  return { accepted: 4, challengeFailed: 6, untilColor: false, acceptedExtra: 0, challengeFailedExtra: 0 };
+}
+
 function handleChallenge(state: GameState, action: Extract<GameAction, { type: 'CHALLENGE' }>): GameState {
   if (state.phase !== 'challenging') return state;
   if (action.playerId !== state.pendingDrawPlayerId) return state;
@@ -593,11 +747,16 @@ function handleChallenge(state: GameState, action: Extract<GameAction, { type: '
     throw new Error(`Wild Draw Four challenge target is not a player: ${action.playerId}`);
   }
   const prevColor = getWildDrawFourChallengeColor(state);
-  const wd4WasLegal = isValidWildDrawFour(wd4Player.hand, prevColor);
+  // 判据对经典 +4 与 Flip 的万能 +2 / 万能摸色完全相同：手中无同色牌
+  const wd4WasLegal = isValidWildDrawPenalty(wd4Player.hand, prevColor);
+  const penalty = getWildDrawPenalty(state);
+  // 条件式罚摸（Wild Draw Color）的目标色就是本次选定的颜色
+  const untilColor = penalty.untilColor ? state.currentColor : null;
   const revengeBonus = state.pendingRevengeDraws;
   const settledState = { ...state, pendingRevengeDraws: 0 };
 
   if (wd4WasLegal) {
+    // 质疑失败：质疑者受罚（Flip 的万能摸色还要再追加 challengeFailedExtra 张）
     const nextIdx = getNextAliveIndex(state.players, challengerIdx, state.direction);
     return startPenaltyDraw(
       {
@@ -608,13 +767,15 @@ function handleChallenge(state: GameState, action: Extract<GameAction, { type: '
           ...action,
           succeeded: false,
           penaltyPlayerId: action.playerId,
-          penaltyCount: 6 + revengeBonus,
+          penaltyCount: penalty.challengeFailed + revengeBonus,
         },
       },
       action.playerId,
-      6 + revengeBonus,
+      penalty.challengeFailed + revengeBonus,
       nextIdx,
       wd4Player.id,
+      untilColor,
+      penalty.challengeFailedExtra + revengeBonus,
     );
   }
 
@@ -628,12 +789,15 @@ function handleChallenge(state: GameState, action: Extract<GameAction, { type: '
         ...action,
         succeeded: true,
         penaltyPlayerId: wd4Player.id,
-        penaltyCount: 4 + revengeBonus,
+        penaltyCount: penalty.accepted + revengeBonus,
       },
     },
     wd4Player.id,
-    4 + revengeBonus,
+    penalty.accepted + revengeBonus,
     nextIdx,
+    null,
+    untilColor,
+    penalty.acceptedExtra + revengeBonus,
   );
 }
 function handleAccept(state: GameState, action: Extract<GameAction, { type: 'ACCEPT' }>): GameState {
@@ -646,6 +810,8 @@ function handleAccept(state: GameState, action: Extract<GameAction, { type: 'ACC
     throw new Error(`Wild Draw Four penalty target is not a player: ${action.playerId}`);
   }
   const nextIdx = getNextAliveIndex(state.players, accepterIdx, state.direction);
+  const penalty = getWildDrawPenalty(state);
+  const untilColor = penalty.untilColor ? state.currentColor : null;
   const revengeBonus = state.pendingRevengeDraws;
   return startPenaltyDraw(
     {
@@ -656,13 +822,15 @@ function handleAccept(state: GameState, action: Extract<GameAction, { type: 'ACC
       lastAction: {
         ...action,
         penaltyPlayerId: action.playerId,
-        penaltyCount: 4 + revengeBonus,
+        penaltyCount: penalty.accepted + revengeBonus,
       },
     },
     action.playerId,
-    4 + revengeBonus,
+    penalty.accepted + revengeBonus,
     nextIdx,
     wd4PlayerId,
+    untilColor,
+    penalty.acceptedExtra + revengeBonus,
   );
 }
 function handleCallUno(state: GameState, action: Extract<GameAction, { type: 'CALL_UNO' }>): GameState {

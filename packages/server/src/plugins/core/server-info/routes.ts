@@ -22,6 +22,7 @@ export function registerServerInfoRoutes(fastify: FastifyInstance, ctx: PluginCo
       onlinePlayers: io.engine.clientsCount,
       activeRooms: roomCodes.length,
       uptime: Math.floor(process.uptime()),
+      voiceEnabled: config.mumbleIce.enabled,
     };
 
     return info;

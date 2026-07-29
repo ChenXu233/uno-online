@@ -41,6 +41,7 @@ export function makePlayer(id: string, hand: Card[] = []): Player {
 export const TEST_ROOM_SETTINGS: RoomSettings = {
   turnTimeLimit: 30,
   targetScore: 500,
+  gameMode: 'classic',
   houseRules: DEFAULT_HOUSE_RULES,
   allowSpectators: true,
   spectatorMode: 'hidden',
@@ -58,6 +59,7 @@ export function makeGameState(overrides: Partial<GameState> = {}): GameState {
     deckRightInitialCount: 0,
     deckHash: '',
     discardPile: [makeCard('number', 'red', { value: 5, id: 'discard_top' })],
+    flipSide: 'light',
     currentColor: 'red',
     drawStack: 0,
     pendingDrawPlayerId: null,

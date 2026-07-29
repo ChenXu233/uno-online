@@ -2,7 +2,14 @@ import { DEFAULT_HOUSE_RULES } from '../types/house-rules.js';
 import type { HouseRules } from '../types/house-rules.js';
 import type { RoomSettings, RoomSettingsPatch } from '../types/game.js';
 
-const ROOM_SETTING_KEYS = new Set(['turnTimeLimit', 'targetScore', 'houseRules', 'allowSpectators', 'spectatorMode']);
+const ROOM_SETTING_KEYS = new Set([
+  'turnTimeLimit',
+  'targetScore',
+  'houseRules',
+  'allowSpectators',
+  'spectatorMode',
+  'gameMode',
+]);
 const HOUSE_RULE_KEYS = new Set(Object.keys(DEFAULT_HOUSE_RULES));
 const TURN_TIME_LIMITS = new Set([15, 30, 60]);
 const TARGET_SCORES = new Set([200, 300, 500, 1000]);
@@ -25,6 +32,9 @@ function isCurrentHouseRuleValue(key: string, value: unknown): boolean {
       return UNO_PENALTY_COUNTS.has(value);
     case 'blitzTimeLimit':
       return BLITZ_TIME_LIMITS.has(value);
+    case 'flipDrawColorCap':
+      // null 表示不设上限；正整数的语义是「摸到目标色之前最多摸几张」。
+      return value === null || (typeof value === 'number' && Number.isInteger(value) && value > 0);
     default:
       return typeof value === 'boolean';
   }
@@ -57,6 +67,7 @@ export function isCurrentRoomSettingsPatch(value: unknown): value is RoomSetting
     (!Object.hasOwn(value, 'spectatorMode') ||
       value['spectatorMode'] === 'full' ||
       value['spectatorMode'] === 'hidden') &&
+    (!Object.hasOwn(value, 'gameMode') || value['gameMode'] === 'classic' || value['gameMode'] === 'flip') &&
     (!Object.hasOwn(value, 'houseRules') || isCurrentHouseRulesPatch(value['houseRules']))
   );
 }

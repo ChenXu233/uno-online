@@ -7,7 +7,7 @@ const GENERATION_KEY = 'meta:runtime-generation';
  * incompatible. Startup clears the fixed runtime namespace exactly once for
  * the new generation; compatible restarts preserve it.
  */
-export const RUNTIME_STATE_GENERATION = 1 as const;
+export const RUNTIME_STATE_GENERATION = 2 as const;
 
 export async function initializeRuntimeState(kv: KvStore): Promise<boolean> {
   const expectedGeneration = String(RUNTIME_STATE_GENERATION);

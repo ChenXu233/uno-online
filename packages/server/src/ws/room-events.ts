@@ -5,17 +5,19 @@ import type {
   BotConfig,
   BotSelection,
   GameAction,
+  GameMode,
   GameState,
   HouseRules,
+  RoomSettings,
   RoomSettingsPatch,
   RuleBotDifficulty,
 } from '@uno-online/shared';
 import {
   MIN_PLAYERS,
   SEAT_COUNT,
-  DEFAULT_HOUSE_RULES,
   applyRoomSettingsPatch,
   isCurrentRoomSettingsPatch,
+  normalizeHouseRulesForMode,
   automationStateFingerprint,
   chooseAutopilotAction,
   chooseJumpInAction,
@@ -24,7 +26,7 @@ import {
   DIFFICULTY_PARAMS,
   RULE_BOT_DIFFICULTIES,
 } from '@uno-online/shared';
-import { RoomManager } from '../plugins/core/room/manager.js';
+import { DEFAULT_ROOM_SETTINGS, DEFAULT_TARGET_SCORE_BY_MODE, RoomManager } from '../plugins/core/room/manager.js';
 import {
   getRoom,
   getRoomSeats,
@@ -76,6 +78,53 @@ const AUTOPILOT_MIN_ACTION_INTERVAL_MS = 500;
 const AUTO_AUTOPILOT_THRESHOLD = 2;
 type AutopilotActionHandler = (roomCode: string, session: GameSession, action: GameAction) => void;
 type AiProviderListIntent = 'add' | 'switch';
+
+function isGameMode(value: unknown): value is GameMode {
+  return value === 'classic' || value === 'flip';
+}
+
+/**
+ * `room:create` / `room:update_settings` 的载荷校验。
+ *
+ * `gameMode` 是 UNO Flip 新增的枚举字段，先单独校验再从补丁里剥离；其余字段仍交给
+ * shared 的权威校验，未知字段照旧直接拒绝。
+ */
+function isRoomSettingsPayload(value: unknown): value is RoomSettingsPatch {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const { gameMode, ...rest } = value as Record<string, unknown>;
+  if (gameMode !== undefined && !isGameMode(gameMode)) return false;
+  return isCurrentRoomSettingsPatch(rest);
+}
+
+/**
+ * 合并房间设置补丁，并做与模式相关的归一化（设计文档 §3.5）：
+ *
+ * - `gameMode` 由服务端权威写入，客户端无法绕过；
+ * - 切换模式且 `targetScore` 仍是原模式的默认值 → 跟随新模式的默认目标分
+ *   （classic 1000 / flip 500）；客户端显式指定目标分时以客户端为准；
+ * - 清掉在新模式下无意义的村规，避免「看不见但仍然开着」的残留配置。
+ */
+function normalizeRoomSettings(current: RoomSettings, patch: RoomSettingsPatch): RoomSettings {
+  const gameMode = patch.gameMode ?? current.gameMode;
+  const merged = applyRoomSettingsPatch(current, patch);
+  return {
+    ...merged,
+    gameMode,
+    targetScore: resolveTargetScore(current, merged.targetScore, patch, gameMode),
+    houseRules: normalizeHouseRulesForMode(merged.houseRules, gameMode),
+  };
+}
+
+function resolveTargetScore(
+  current: RoomSettings,
+  mergedTargetScore: RoomSettings['targetScore'],
+  patch: RoomSettingsPatch,
+  gameMode: GameMode,
+): RoomSettings['targetScore'] {
+  if (patch.targetScore !== undefined || gameMode === current.gameMode) return mergedTargetScore;
+  const isStillPreviousDefault = current.targetScore === DEFAULT_TARGET_SCORE_BY_MODE[current.gameMode];
+  return isStillPreviousDefault ? DEFAULT_TARGET_SCORE_BY_MODE[gameMode] : mergedTargetScore;
+}
 
 // Track consecutive timeouts per player per room
 const timeoutCounts = new Map<string, Map<string, number>>();
@@ -223,19 +272,10 @@ export function registerRoomEvents(
     return withUserMembershipLock(data.user.userId, async () => {
       const conflict = await ensureNotInRoom(redis, data.user.userId);
       if (conflict) return callback({ success: false, error: conflict });
-      if (!isCurrentRoomSettingsPatch(settings)) {
+      if (!isRoomSettingsPayload(settings)) {
         return callback({ success: false, error: '房间设置无效' });
       }
-      const roomSettings = applyRoomSettingsPatch(
-        {
-          turnTimeLimit: 30,
-          targetScore: 1000,
-          houseRules: DEFAULT_HOUSE_RULES,
-          allowSpectators: true,
-          spectatorMode: 'hidden',
-        },
-        settings,
-      );
+      const roomSettings = normalizeRoomSettings(DEFAULT_ROOM_SETTINGS, settings);
       let code: string | null = null;
       try {
         code = await roomManager.createRoom(
@@ -727,7 +767,7 @@ export function registerRoomEvents(
   socket.on('room:update_settings', async (settings: RoomSettingsPatch, callback) => {
     const roomCode = data.roomCode;
     if (!roomCode) return callback?.({ success: false, error: 'Not in a room' });
-    if (!isCurrentRoomSettingsPatch(settings)) {
+    if (!isRoomSettingsPayload(settings)) {
       return callback?.({ success: false, error: '房间设置无效' });
     }
     return withRoomLifecycleLock(roomCode, async () => {
@@ -741,8 +781,7 @@ export function registerRoomEvents(
       if (room.status !== 'waiting') {
         return callback?.({ success: false, error: 'Game already in progress' });
       }
-
-      const nextSettings = applyRoomSettingsPatch(room.settings, settings);
+      const nextSettings = normalizeRoomSettings(room.settings, settings);
 
       await setRoomSettings(redis, roomCode, nextSettings);
       await touchRoomActivity(redis, roomCode);
@@ -1417,7 +1456,7 @@ export function startTurnTimer(
     const topCard = state.discardPile[state.discardPile.length - 1];
     const playableCount =
       state.phase === 'playing' && topCard && state.currentColor
-        ? getPlayableCards(actingPlayer.hand, topCard, state.currentColor).length
+        ? getPlayableCards(actingPlayer.hand, topCard, state.currentColor, state.settings.houseRules).length
         : 0;
 
     // Fast draw: skip the full thinking delay when the bot has no decision to
@@ -1731,10 +1770,18 @@ export async function emitGameUpdate(io: SocketIOServer, roomCode: string, sessi
 
   const { baseView, hands } = session.getGameUpdateBatch();
   const threshold = baseView.settings.houseRules.handRevealThreshold;
+  // 村规「背面透视」：只有显式开启时才把本人手牌的背面也下发（设计文档 §5.2）
+  const showOwnBacks = baseView.settings.gameMode === 'flip' && Boolean(baseView.settings.houseRules.flipShowOwnBacks);
   const requireHand = (playerId: string) => {
     const hand = hands.get(playerId);
     if (!hand) throw new Error(`Missing hand projection for player ${playerId}`);
     return hand;
+  };
+  // 开启背面透视时本人手牌带着 back 下发，与 GameSession.getPlayerView 保持一致；
+  // 其余情况一律用批量投影里已剥离背面的手牌。
+  const ownHand = (playerId: string) => {
+    if (!showOwnBacks) return requireHand(playerId);
+    return session.getFullState().players.find(p => p.id === playerId)?.hand ?? [];
   };
 
   for (const s of sockets) {
@@ -1757,7 +1804,10 @@ export async function emitGameUpdate(io: SocketIOServer, roomCode: string, sessi
         viewerId: userId,
         players: baseView.players.map(p => {
           if (p.id === userId) {
-            return { ...p, hand: requireHand(p.id) };
+            // baseView 里每个人都带 handBacks；本人的必须去掉——
+            // 官方规则下你看不到自己手牌的背面（设计文档 §5.2）
+            const { handBacks: _ownBacks, ...rest } = p;
+            return { ...rest, hand: ownHand(p.id) };
           }
           if (threshold !== null && p.handCount > 0 && p.handCount <= threshold) {
             return { ...p, hand: requireHand(p.id) };

@@ -9,6 +9,7 @@ import {
 const settings = {
   turnTimeLimit: 30 as const,
   targetScore: 500 as const,
+  gameMode: 'classic' as const,
   houseRules: DEFAULT_HOUSE_RULES,
   allowSpectators: true,
   spectatorMode: 'hidden' as const,

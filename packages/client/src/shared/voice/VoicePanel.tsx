@@ -9,6 +9,7 @@ import {
   leaveVoiceSession,
   releaseVoiceAudio,
 } from './voice-runtime';
+import { useVoiceAvailable } from './useVoiceAvailable';
 import { cn } from '@/shared/lib/utils';
 import { useAuthStore } from '@/features/auth/stores/auth-store';
 import { getSocket } from '@/shared/socket';
@@ -52,6 +53,9 @@ function requestVoiceChannel(signal: AbortSignal): Promise<SocketResult<{ voiceC
 }
 
 export default function VoicePanel() {
+  // 能力探测必须在所有 hooks 最前面，保证 hooks 顺序恒定
+  const voiceAvailable = useVoiceAvailable();
+
   const status = useGatewayStore(s => s.status);
   const usersById = useGatewayStore(s => s.usersById);
   const speakingByUserId = useGatewayStore(s => s.speakingByUserId);
@@ -270,6 +274,9 @@ export default function VoicePanel() {
       speaking &&
         'scale-105 ring-2 ring-speaking/90 shadow-[0_0_0_6px_color-mix(in_srgb,var(--color-speaking)_18%,transparent),0_0_28px_color-mix(in_srgb,var(--color-speaking)_85%,transparent)]',
     );
+
+  // 全部 hooks 已执行完毕，此处再按能力决定是否渲染：语音未启用时整块不挂载
+  if (!voiceAvailable) return null;
 
   return (
     <div className="fixed right-3 bottom-4 flex max-w-[9rem] flex-col items-center gap-2 z-fab">

@@ -1,9 +1,27 @@
-import { Ice } from '@zeroc/ice';
+import type { Ice } from '@zeroc/ice';
 import type { KvStore } from '../kv/types.js';
 import type { MumbleIceConfig } from '../config.js';
-import { MumbleServer } from './generated/MumbleServer.js';
+import type { MumbleServer } from './generated/MumbleServer.js';
 
 const VOICE_CHANNEL_KEY_PREFIX = 'voice:room:';
+
+// Voice is optional: deployments that run with MUMBLE_ICE_ENABLED=false never
+// touch ICE at all, yet a static import would keep the @zeroc/ice native
+// runtime resident for the whole process lifetime. Both @zeroc/ice and the
+// Slice-generated proxies are therefore loaded on first use only — note that
+// the generated module imports @zeroc/ice itself, so lazy-loading ICE alone
+// would not be enough. The type-only imports above are erased by the compiler
+// and never trigger a runtime load.
+let iceRuntime: Promise<typeof import('@zeroc/ice')> | null = null;
+let mumbleRuntime: Promise<typeof import('./generated/MumbleServer.js')> | null = null;
+
+function loadIce(): Promise<typeof import('@zeroc/ice')> {
+  return (iceRuntime ??= import('@zeroc/ice'));
+}
+
+function loadMumbleServer(): Promise<typeof import('./generated/MumbleServer.js')> {
+  return (mumbleRuntime ??= import('./generated/MumbleServer.js'));
+}
 
 export class VoiceChannelManager {
   private communicator: Ice.Communicator | null = null;
@@ -80,7 +98,10 @@ export class VoiceChannelManager {
       const server = await this.getServer();
       await server.removeChannel(channelId, this.context());
     } catch (err) {
-      if (err instanceof MumbleServer.InvalidChannelException) {
+      // The exception class is a runtime value: read it from the same lazily
+      // loaded module instance that produced the error.
+      const { MumbleServer: mumble } = await loadMumbleServer();
+      if (err instanceof mumble.InvalidChannelException) {
         await this.clearDeletedChannelMapping(key, existing, roomCode);
         return;
       }
@@ -121,7 +142,7 @@ export class VoiceChannelManager {
   }
 
   private async getServer(): Promise<MumbleServer.ServerPrx> {
-    const meta = this.getMeta();
+    const meta = await this.getMeta();
     const server = await meta.getServer(this.config.serverId, this.context());
     if (!server) {
       throw new Error(`Mumble virtual server ${this.config.serverId} not found`);
@@ -129,12 +150,21 @@ export class VoiceChannelManager {
     return server;
   }
 
-  private getMeta(): MumbleServer.MetaPrx {
-    if (!this.communicator) {
-      this.communicator = Ice.initialize();
+  private async getMeta(): Promise<MumbleServer.MetaPrx> {
+    const [ice, mumble] = await Promise.all([loadIce(), loadMumbleServer()]);
+    // No await below this point: the lazy runtime load must not open a window in
+    // which two concurrent callers each initialize their own communicator, so the
+    // cached handles are installed synchronously.
+    let communicator = this.communicator;
+    if (!communicator) {
+      communicator = ice.Ice.initialize();
+      this.communicator = communicator;
     }
     if (!this.meta) {
-      this.meta = new MumbleServer.MetaPrx(this.communicator, `Meta:tcp -h ${this.config.host} -p ${this.config.port}`);
+      this.meta = new mumble.MumbleServer.MetaPrx(
+        communicator,
+        `Meta:tcp -h ${this.config.host} -p ${this.config.port}`,
+      );
     }
     return this.meta;
   }

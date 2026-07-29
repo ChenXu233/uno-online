@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ClipboardList } from 'lucide-react';
 import type { HouseRules } from '@uno-online/shared';
-import { DEFAULT_HOUSE_RULES, HOUSE_RULE_DEFINITIONS } from '@uno-online/shared';
+import { getActiveHouseRuleDefinitions } from '@uno-online/shared';
 import { useGameStore } from '../stores/game-store';
 import { cn } from '@/shared/lib/utils';
 import RuleTeaching from './RuleTeaching';
@@ -19,6 +19,7 @@ function formatRuleValue(key: keyof HouseRules, value: unknown): string | null {
   if (key === 'unoPenaltyCount') return `${value}张`;
   if (key === 'handLimit') return value !== null ? `${value}张` : null;
   if (key === 'handRevealThreshold') return value !== null ? `${value}张以下` : null;
+  if (key === 'flipDrawColorCap') return value !== null ? `最多${value}张` : null;
   if (key === 'blitzTimeLimit') {
     if (value === null) return null;
     const secs = value as number;
@@ -33,15 +34,13 @@ interface HouseRulesCardProps {
 
 export default function HouseRulesCard({ embedded = false }: HouseRulesCardProps) {
   const houseRules = useGameStore(s => s.settings?.houseRules);
+  const gameMode = useGameStore(s => s.settings?.gameMode);
   const [collapsed, setCollapsed] = useState(false);
 
   if (!houseRules) return null;
 
-  const activeRules = HOUSE_RULE_DEFINITIONS.filter(rule => {
-    const current = houseRules[rule.key];
-    const defaultVal = DEFAULT_HOUSE_RULES[rule.key];
-    return current !== defaultVal;
-  });
+  // Flip 模式下把 Flip 专属村规一并算进来（否则开了 +5 叠加仍显示「无额外村规」）
+  const activeRules = getActiveHouseRuleDefinitions(houseRules, gameMode);
 
   if (activeRules.length === 0) {
     if (embedded) {

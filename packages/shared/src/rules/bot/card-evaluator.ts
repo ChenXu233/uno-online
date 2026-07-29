@@ -50,12 +50,26 @@ export function bestColorForHand(hand: Card[], excludeId?: string): Color {
  * Callers that pick randomly among these avoid a predictable red bias.
  */
 export function bestColorsForHand(hand: Card[], excludeId?: string): Color[] {
-  const counts: Record<Color, number> = { red: 0, blue: 0, green: 0, yellow: 0 };
+  const counts: Record<Color, number> = {
+    red: 0,
+    blue: 0,
+    green: 0,
+    yellow: 0,
+    pink: 0,
+    teal: 0,
+    orange: 0,
+    purple: 0,
+  };
   for (const c of hand) {
     if (c.id !== excludeId && isColoredCard(c)) counts[c.color]++;
   }
-  const max = Math.max(counts.red, counts.blue, counts.green, counts.yellow);
-  return (Object.keys(counts) as Color[]).filter(color => counts[color] === max);
+  const present = (Object.keys(counts) as Color[]).filter(color => counts[color] > 0);
+  // A hand with no coloured card keeps the classic four-colour default instead
+  // of widening the tie set to the dark colours, which cannot be played in
+  // classic mode.
+  if (present.length === 0) return ['red', 'blue', 'green', 'yellow'];
+  const max = Math.max(...present.map(color => counts[color]!));
+  return present.filter(color => counts[color] === max);
 }
 
 function scoreColorMatch(

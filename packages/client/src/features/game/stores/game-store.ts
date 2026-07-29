@@ -3,6 +3,7 @@ import type {
   Card,
   Color,
   CommittedGameAction,
+  FlipSide,
   GamePhase,
   PlayerView,
   PlayerViewPlayer,
@@ -27,6 +28,7 @@ interface GameState {
   direction: 'clockwise' | 'counter_clockwise';
   discardPile: Card[];
   currentColor: Color | null;
+  flipSide: FlipSide;
   drawStack: number;
   pendingPenaltyDraws: number;
   deckLeftCount: number;
@@ -74,6 +76,7 @@ export const useGameStore = create<GameState>(set => ({
   direction: 'clockwise',
   discardPile: [],
   currentColor: null,
+  flipSide: 'light',
   drawStack: 0,
   pendingPenaltyDraws: 0,
   deckLeftCount: 0,
@@ -139,6 +142,7 @@ export const useGameStore = create<GameState>(set => ({
         direction: view.direction,
         discardPile: view.discardPile,
         currentColor: view.currentColor,
+        flipSide: view.flipSide,
         drawStack: view.drawStack,
         pendingPenaltyDraws: view.pendingPenaltyDraws,
         deckLeftCount: view.deckLeftCount,
@@ -174,6 +178,7 @@ export const useGameStore = create<GameState>(set => ({
       direction: 'clockwise',
       discardPile: [],
       currentColor: null,
+      flipSide: 'light',
       drawStack: 0,
       pendingPenaltyDraws: 0,
       deckLeftCount: 0,

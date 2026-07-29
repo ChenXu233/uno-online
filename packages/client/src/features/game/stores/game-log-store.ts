@@ -8,6 +8,13 @@ type GameLogEntryType =
   | 'play_wild'
   | 'play_wild_draw_four'
   | 'play_number'
+  // UNO Flip 专属卡型
+  | 'play_draw_one'
+  | 'play_draw_five'
+  | 'play_skip_everyone'
+  | 'play_flip'
+  | 'play_wild_draw_two'
+  | 'play_wild_draw_color'
   | 'call_uno'
   | 'catch_uno'
   | 'challenge'

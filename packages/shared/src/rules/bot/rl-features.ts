@@ -266,11 +266,21 @@ function hasSameTrait(card: Card | undefined, topCard: Card | undefined): boolea
   return card.value === topCard.value;
 }
 
+// Classic deck composition. Dark colours and Flip-only types below are never
+// reached by the feature loops (COLORS / CARD_TYPES are pinned to the classic
+// schema so the bundled ONNX vector stays 577 wide), but they are listed so
+// the exhaustive Record types stay honest about the Flip deck totals: 26 of
+// each colour per face and 8 flip / 8 draw_one / 8 draw_five / 8
+// skip_everyone / 4 wild_draw_two / 4 wild_draw_color.
 const TOTAL_COLOR_COUNTS: Readonly<Record<Color, number>> = {
   red: 25,
   blue: 25,
   green: 25,
   yellow: 25,
+  pink: 26,
+  teal: 26,
+  orange: 26,
+  purple: 26,
 };
 const TOTAL_TYPE_COUNTS: Readonly<Record<CardType, number>> = {
   number: 76,
@@ -279,6 +289,12 @@ const TOTAL_TYPE_COUNTS: Readonly<Record<CardType, number>> = {
   draw_two: 8,
   wild: 4,
   wild_draw_four: 4,
+  draw_one: 8,
+  draw_five: 8,
+  skip_everyone: 8,
+  flip: 8,
+  wild_draw_two: 4,
+  wild_draw_color: 4,
 };
 
 function totalNumberCount(value: number): number {
@@ -323,6 +339,14 @@ export function heuristicRlPlanScore(state: GameState, playerId: string, plan: r
         draw_two: 0.3,
         wild: 0.08,
         wild_draw_four: 0.34,
+        // Flip-only types. Classic hands never contain them, so the classic
+        // prior above is unchanged; these only steer Flip-mode plans.
+        draw_one: 0.24,
+        draw_five: 0.38,
+        skip_everyone: 0.32,
+        flip: 0.1,
+        wild_draw_two: 0.31,
+        wild_draw_color: 0.42,
       };
       if (summary.card) score += cardValue[summary.card.type];
       if (summary.card && (summary.card.type === 'wild' || summary.card.type === 'wild_draw_four') && nonWildPlayable)

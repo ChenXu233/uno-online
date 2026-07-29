@@ -61,7 +61,18 @@ export function useGameLogTracker(): void {
 
       const typeMap: Record<
         Card['type'],
-        'play_number' | 'play_skip' | 'play_reverse' | 'play_draw_two' | 'play_wild' | 'play_wild_draw_four'
+        | 'play_number'
+        | 'play_skip'
+        | 'play_reverse'
+        | 'play_draw_two'
+        | 'play_wild'
+        | 'play_wild_draw_four'
+        | 'play_draw_one'
+        | 'play_draw_five'
+        | 'play_skip_everyone'
+        | 'play_flip'
+        | 'play_wild_draw_two'
+        | 'play_wild_draw_color'
       > = {
         number: 'play_number',
         skip: 'play_skip',
@@ -69,6 +80,12 @@ export function useGameLogTracker(): void {
         draw_two: 'play_draw_two',
         wild: 'play_wild',
         wild_draw_four: 'play_wild_draw_four',
+        draw_one: 'play_draw_one',
+        draw_five: 'play_draw_five',
+        skip_everyone: 'play_skip_everyone',
+        flip: 'play_flip',
+        wild_draw_two: 'play_wild_draw_two',
+        wild_draw_color: 'play_wild_draw_color',
       };
 
       addLogEntry({

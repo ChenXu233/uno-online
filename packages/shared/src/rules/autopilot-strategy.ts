@@ -5,7 +5,16 @@ import type { AutomationCycleGuard } from './bot/automation-cycle-guard.js';
 import { enumerateLegalActionPlans } from './bot/legal-action-plans.js';
 
 function bestColor(hand: Card[], excludeId?: string): Color {
-  const counts: Record<Color, number> = { red: 0, blue: 0, green: 0, yellow: 0 };
+  const counts: Record<Color, number> = {
+    red: 0,
+    blue: 0,
+    green: 0,
+    yellow: 0,
+    pink: 0,
+    teal: 0,
+    orange: 0,
+    purple: 0,
+  };
   for (const c of hand) {
     if (c.color && c.id !== excludeId) counts[c.color]++;
   }

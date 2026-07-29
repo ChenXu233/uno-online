@@ -17,7 +17,7 @@
 - JSON 字段名、事件名和联合类型值区分大小写。
 - 数字时间戳均为 Unix epoch 毫秒；标为 `string` 的日期时间由 SQLite 或 `Date#toISOString()` 生成。
 - 当前 Socket 对象载荷和房间设置补丁拒绝未知字段。调用方不得发送旧字段、额外字段或依赖服务端补默认响应字段。
-- 当前 `PROTOCOL_VERSION` 为 `2`。客户端和服务端必须完全相等，不协商降级，也不保留旧协议分支。
+- 当前 `PROTOCOL_VERSION` 为 `3`。客户端和服务端必须完全相等，不协商降级，也不保留旧协议分支。
 - 兼容部署恢复当前 Redis 房间快照；破坏性运行时发布递增代码内代次，新服务启动时自动清空固定 namespace，不读取、补齐或迁移旧数据。详见第 7 节。
 
 ## 2. 认证
@@ -440,7 +440,7 @@ ACK 超时不等于业务失败：请求可能已经提交，只是 ACK 丢失�
 
 #### 进入流程
 
-1. `room:create` 创建等待房间，房主直接占据 0 号座位。缺省设置为：回合 30 秒、目标 1000 分、`DEFAULT_HOUSE_RULES`、允许观战、`spectatorMode: 'hidden'`。
+1. `room:create` 创建等待房间，房主直接占据 0 号座位。缺省设置为：回合 30 秒、目标 1000 分、`gameMode: 'classic'`、`DEFAULT_HOUSE_RULES`、允许观战、`spectatorMode: 'hidden'`。请求 `gameMode: 'flip'` 且未指定 `targetScore` 时，目标分取 Flip 官方值 500。
 2. 新用户对等待房间调用 `room:join` 时，先成为持久观战成员，再按需调用 `seat:take` 入座。
 3. 已是等待房间成员的 `room:join` 会恢复连接，返回 `rejoin: false`。
 4. 已是进行中或已结束对局成员的 `room:join` 只返回成员摘要和 `rejoin: true`，不会加入 Socket adapter 房间，也不返回 `gameState`；调用方必须继续调用 `room:rejoin`。
@@ -629,6 +629,8 @@ interface RoundEndPayload {
 
 服务端在终态时也会发送最终 `game:update`。客户端应以 `PlayerView.phase` 驭动界面，终态事件用于时间锚点、通知和重连补发。`game:over.reason` 当前不是持久权威字段：实时闪电超时可能包含它，而重连重放可能省略，业务逻辑不得依赖它。
 
+`game:state` 与 `game:update` 都是逐观看者裁剪过的投影：Flip 模式下对手手牌以 `handBacks` 下发、自己的手牌不带 `back`，详见 §5.4。翻面没有单独事件，客户端按 `PlayerView.flipSide` 与牌面的变化切换主题。
+
 #### 房间、座位、玩家与认证
 
 ```typescript
@@ -688,18 +690,56 @@ type SeatSwapFailureReason = 'timeout' | 'responder_left_seat' | 'responder_read
 ### 5.1 卡牌
 
 ```typescript
-type Color = 'red' | 'blue' | 'green' | 'yellow';
+type LightColor = 'red' | 'blue' | 'green' | 'yellow';
+type DarkColor = 'pink' | 'teal' | 'orange' | 'purple';
+type Color = LightColor | DarkColor;
+
+type GameMode = 'classic' | 'flip';
+
+/** 一张牌的「另一面」。classic 模式恒为 undefined。 */
+interface CardBack {
+  type: CardType;
+  color: Color | null;
+  value?: number;
+}
+
+type CardType =
+  // 经典
+  | 'number'
+  | 'skip'
+  | 'reverse'
+  | 'draw_two'
+  | 'wild'
+  | 'wild_draw_four'
+  // UNO Flip 亮面
+  | 'draw_one'
+  | 'wild_draw_two'
+  | 'flip'
+  // UNO Flip 暗面
+  | 'draw_five'
+  | 'skip_everyone'
+  | 'wild_draw_color';
 
 type Card =
-  | { id: string; type: 'number'; color: Color; value: number }
-  | { id: string; type: 'skip'; color: Color }
-  | { id: string; type: 'reverse'; color: Color }
-  | { id: string; type: 'draw_two'; color: Color }
-  | { id: string; type: 'wild'; color: null; chosenColor?: Color }
-  | { id: string; type: 'wild_draw_four'; color: null; chosenColor?: Color };
+  | { id: string; type: 'number'; color: Color; value: number; back?: CardBack }
+  | { id: string; type: 'skip'; color: Color; back?: CardBack }
+  | { id: string; type: 'reverse'; color: Color; back?: CardBack }
+  | { id: string; type: 'draw_two'; color: Color; back?: CardBack }
+  | { id: string; type: 'draw_one'; color: Color; back?: CardBack }
+  | { id: string; type: 'draw_five'; color: Color; back?: CardBack }
+  | { id: string; type: 'skip_everyone'; color: Color; back?: CardBack }
+  | { id: string; type: 'flip'; color: Color; back?: CardBack }
+  | { id: string; type: 'wild'; color: null; chosenColor?: Color; back?: CardBack }
+  | { id: string; type: 'wild_draw_two'; color: null; chosenColor?: Color; back?: CardBack }
+  | { id: string; type: 'wild_draw_color'; color: null; chosenColor?: Color; back?: CardBack }
+  | { id: string; type: 'wild_draw_four'; color: null; chosenColor?: Color; back?: CardBack };
 ```
 
-`chosenColor` 只属于 Wild 类型，并仅在已选择颜色时出现。当前标准牌堆中的数字牌值为 0～9。
+`chosenColor` 只属于 Wild 类型，并仅在已选择颜色时出现。经典牌堆中的数字牌值为 0～9；UNO Flip 没有 0 牌，数字牌为 1～9。
+
+`Card.type` / `Card.color` 始终表示**当前活动面**：打出 Flip 卡时服务端会翻转整局（两个牌堆、弃牌堆与所有人手牌），客户端无需自行换算。classic 模式下 `back` 恒为 `undefined`。
+
+Flip 模式下任一时刻只有当前生效那面的 4 色在场：亮面 `red/blue/green/yellow`，暗面 `pink/teal/orange/purple`。`CHOOSE_COLOR` 的颜色必须属于当前 `flipSide`，服务端会拒绝越面选色。
 
 ### 5.2 房间设置与村规
 
@@ -707,6 +747,7 @@ type Card =
 interface RoomSettings {
   turnTimeLimit: 15 | 30 | 60;
   targetScore: 200 | 300 | 500 | 1000;
+  gameMode: GameMode; // 'classic' | 'flip'，默认 'classic'
   houseRules: HouseRules;
   allowSpectators: boolean;
   spectatorMode: 'full' | 'hidden';
@@ -750,6 +791,19 @@ interface HouseRules {
   blindDraw: boolean;
   bombCard: boolean;
   shuffleSeats: boolean;
+
+  // UNO Flip 专属（仅 gameMode === 'flip' 时生效）
+  flipStackDrawOne: boolean;
+  flipStackDrawFive: boolean;
+  flipStackWildDraw: boolean;
+  flipEscalateOnly: boolean;
+  flipReverseDeflect: boolean;
+  flipSkipDeflect: boolean;
+  flipWildFlip: boolean;
+  flipKeepColorOnFlip: boolean;
+  flipShowOwnBacks: boolean;
+  flipDrawColorCap: number | null;
+  flipDarkDoubleScore: boolean;
 }
 ```
 
@@ -759,9 +813,12 @@ interface HouseRules {
 - `handRevealThreshold`: `null | 2 | 3`
 - `unoPenaltyCount`: `2 | 4 | 6`
 - `blitzTimeLimit`: `null | 120 | 300 | 600`
+- `flipDrawColorCap`: `null | number`，`null` 表示摸到指定色不限张数
 - 其余村规均为 boolean
 
-`DEFAULT_HOUSE_RULES` 把所有 boolean 设为 `false`，并使用 `handLimit:null`、`handRevealThreshold:null`、`unoPenaltyCount:2`、`blitzTimeLimit:null`。`RoomSettingsPatch` 和嵌套 `houseRules` 都拒绝未知字段；`room:create` 在默认完整设置上合并补丁，`room:update_settings` 在当前完整设置上合并补丁。
+`DEFAULT_HOUSE_RULES` 把所有 boolean 设为 `false`，并使用 `handLimit:null`、`handRevealThreshold:null`、`unoPenaltyCount:2`、`blitzTimeLimit:null`、`flipDrawColorCap:null`。`RoomSettingsPatch` 和嵌套 `houseRules` 都拒绝未知字段；`room:create` 在默认完整设置上合并补丁，`room:update_settings` 在当前完整设置上合并补丁。
+
+`gameMode` 由服务端权威写入。切换模式时若 `targetScore` 仍是原模式的默认值，会自动跟随新模式的官方目标分（classic `1000` / flip `500`）；客户端显式指定 `targetScore` 时以客户端为准。每次设置更新都会按当前模式归一化村规，清掉在该模式下无意义的项——Flip 模式下不可用的经典村规（无 0 牌、无 +2/+4 等）清单见 `FLIP_INCOMPATIBLE_RULES`，客户端会置灰并说明原因。
 
 ### 5.3 房间与成员
 
@@ -816,8 +873,9 @@ waiting --game:start--> playing --达到目标分/闪电结束--> finished
 interface PlayerViewPlayer {
   id: string;
   name: string;
-  hand: Card[];
+  hand: Card[]; // 本人手牌（已剥离 back）／被揭示的手牌；不可见时为 []
   handCount: number;
+  handBacks?: CardBack[]; // 仅 flip 模式；对手手牌的背面，与 handCount 等长
   score: number;
   roundWins: number;
   connected: boolean;
@@ -840,6 +898,7 @@ interface PlayerView {
   direction: 'clockwise' | 'counter_clockwise';
   discardPile: Card[];
   currentColor: Color | null;
+  flipSide: 'light' | 'dark'; // 当前生效的牌面，classic 恒为 'light'
   drawStack: number;
   pendingPenaltyDraws: number;
   deckLeftCount: number;
@@ -865,7 +924,16 @@ interface PlayerView {
 - `discardPile` 最多只含最近 10 张；`discardPileCount` 才是弃牌堆总数。
 - 协议只公开左右牌堆数量，不公开 `deckLeft`、`deckRight` 的卡牌内容。
 - `gameStartedAt` 和 `turnStartedAt` 在投影中始终是必填数字。
+- `flipSide` 是当前生效的牌面，classic 模式恒为 `'light'`；Flip 翻面后变为 `'dark'`。
 - Web、MCP 和任何第三方客户端都不得把该投影描述为“完整游戏状态”。
+
+UNO Flip 的可见性裁剪（信息量与实体牌桌严格对齐）：
+
+- 下发给**本人**的手牌一律**剥离 `back`**，且不下发自己的 `handBacks` —— 官方规则下玩家看不到自己手牌的背面。唯一例外是村规 `flipShowOwnBacks` 开启（休闲向，默认关闭）。
+- 下发给**对手**的是 `handBacks`（背面数组，与 `handCount` 等长），`hand` 为空数组。classic 模式完全不下发 `handBacks`。
+- 双面配对来自实体牌组的固定配对表，所以 `handBacks` 可以反推对手的正面持牌候选 —— 这是 UNO Flip 的核心博弈层，不是信息泄露，服务端与 MCP 都不得额外裁剪或打乱顺序。
+- `handRevealThreshold` 触发时该玩家的 `hand` 与 `handBacks` 同时揭示；`spectatorMode:'full'` 的观众两面都可见，`'hidden'` 观众只看到 `handBacks` 与村规已公开的手牌。
+- 批量广播路径（`game:update`）同样遵守上述裁剪：广播底稿对每个人带 `handBacks`，各连接单独组装时剔除本人的那一条。
 
 ### 5.5 游戏阶段与动作
 
@@ -910,6 +978,8 @@ type CommittedGameAction =
 
 `GameAction` 是规则引擎内部命令联合，Socket 不会整体发送该对象；各 `game:*` 事件只传对应参数。`CommittedGameAction` 是动作提交后的结果联合，只通过 `PlayerView.lastAction` 暴露。
 
+Flip 模式沿用同一套阶段：`flip` 卡触发整局翻面后，若新顶牌是万能牌则由打出 Flip 的玩家进入 `choosing_color`（村规 `flipKeepColorOnFlip` 改为按亮暗对位色映射，不进入选色）；`wild_draw_two` / `wild_draw_color` 与经典 `wild_draw_four` 一样经过 `choosing_color` → `challenging`。`CHOOSE_COLOR` 的颜色必须属于当前 `flipSide`，越面选色会被服务端拒绝。
+
 ### 5.6 机器人、聊天与语音
 
 ```typescript
@@ -953,32 +1023,32 @@ interface VoicePresence {
 
 ## 6. 关键常量与时限
 
-| 常量 / 配置                    | 当前值              | 协议含义                           |
-| ------------------------------ | ------------------- | ---------------------------------- |
-| `PROTOCOL_VERSION`             | `2`                 | Socket 握手精确版本                |
-| `MIN_PLAYERS`                  | `2`                 | 开局和下一轮至少玩家数             |
-| `MAX_PLAYERS`                  | `10`                | 玩家席人数上限，不含观战成员       |
-| `SEAT_COUNT`                   | `10`                | 固定座位数                         |
-| `INITIAL_HAND_SIZE`            | `7`                 | 初始手牌                           |
-| `ROOM_CODE_LENGTH`             | `6`                 | 房间码长度                         |
-| `DEFAULT_TARGET_SCORE`         | `1000`              | 创建房间默认目标分                 |
-| `DEFAULT_TURN_TIME_LIMIT`      | `30 s`              | 创建房间默认行动时限               |
-| `UNO_PENALTY_CARDS`            | `2`                 | 默认 UNO 惩罚数                    |
-| `RECONNECT_TIMEOUT_MS`         | `30,000 ms`         | 等待房间座位保留及活跃玩家托管延迟 |
-| `ALL_DISCONNECT_TIMEOUT_MS`    | `300,000 ms`        | 无在线真人后的房间解散延迟         |
-| `OWNER_TRANSFER_DELAY`         | `10,000 ms`         | 掉线房主自动转让延迟               |
-| `ROOM_IDLE_SWEEP_MS`           | `60,000 ms`         | 空闲房间扫描周期                   |
-| `ROOM_IDLE_TIMEOUT_MS`         | 默认 `7,200,000 ms` | 空闲房间期限，可由环境变量覆盖     |
-| `SWAP_COOLDOWN_MS`             | `5,000 ms`          | 发起换座操作冷却                   |
-| `SWAP_REQUEST_TIMEOUT_MS`      | `15,000 ms`         | 真人换座请求有效期                 |
-| `AUTOPILOT_TOGGLE_COOLDOWN_MS` | `3,000 ms`          | 主动切换托管冷却                   |
-| `AUTOPILOT_THINK_MS`           | `2,000 ms`          | 持续托管驱动间隔                   |
-| `AUTOPILOT_JUMP_IN_DELAY_MS`   | `2,000 ms`          | 托管抢出牌延迟                     |
-| `NEXT_ROUND_COOLDOWN_MS`       | `10,000 ms`         | 下一轮及终局返回房间操作冷却       |
-| `MAX_MESSAGES_PER_SECOND`      | `20`                | 单 Socket 每秒事件数               |
-| `CHAT_LIMIT / CHAT_WINDOW_MS`  | `10 / 5,000 ms`     | 每用户聊天窗口                     |
-| 聊天文本上限                   | `500` 字符          | trim 后截断                        |
-| `MIN_THROW_INTERVAL_MS`        | `300 ms`            | 所有角色投掷物最小间隔             |
+| 常量 / 配置                    | 当前值              | 协议含义                            |
+| ------------------------------ | ------------------- | ----------------------------------- |
+| `PROTOCOL_VERSION`             | `3`                 | Socket 握手精确版本                 |
+| `MIN_PLAYERS`                  | `2`                 | 开局和下一轮至少玩家数              |
+| `MAX_PLAYERS`                  | `10`                | 玩家席人数上限，不含观战成员        |
+| `SEAT_COUNT`                   | `10`                | 固定座位数                          |
+| `INITIAL_HAND_SIZE`            | `7`                 | 初始手牌                            |
+| `ROOM_CODE_LENGTH`             | `6`                 | 房间码长度                          |
+| `DEFAULT_TARGET_SCORE`         | `1000`              | 创建房间默认目标分（Flip 为 `500`） |
+| `DEFAULT_TURN_TIME_LIMIT`      | `30 s`              | 创建房间默认行动时限                |
+| `UNO_PENALTY_CARDS`            | `2`                 | 默认 UNO 惩罚数                     |
+| `RECONNECT_TIMEOUT_MS`         | `30,000 ms`         | 等待房间座位保留及活跃玩家托管延迟  |
+| `ALL_DISCONNECT_TIMEOUT_MS`    | `300,000 ms`        | 无在线真人后的房间解散延迟          |
+| `OWNER_TRANSFER_DELAY`         | `10,000 ms`         | 掉线房主自动转让延迟                |
+| `ROOM_IDLE_SWEEP_MS`           | `60,000 ms`         | 空闲房间扫描周期                    |
+| `ROOM_IDLE_TIMEOUT_MS`         | 默认 `7,200,000 ms` | 空闲房间期限，可由环境变量覆盖      |
+| `SWAP_COOLDOWN_MS`             | `5,000 ms`          | 发起换座操作冷却                    |
+| `SWAP_REQUEST_TIMEOUT_MS`      | `15,000 ms`         | 真人换座请求有效期                  |
+| `AUTOPILOT_TOGGLE_COOLDOWN_MS` | `3,000 ms`          | 主动切换托管冷却                    |
+| `AUTOPILOT_THINK_MS`           | `2,000 ms`          | 持续托管驱动间隔                    |
+| `AUTOPILOT_JUMP_IN_DELAY_MS`   | `2,000 ms`          | 托管抢出牌延迟                      |
+| `NEXT_ROUND_COOLDOWN_MS`       | `10,000 ms`         | 下一轮及终局返回房间操作冷却        |
+| `MAX_MESSAGES_PER_SECOND`      | `20`                | 单 Socket 每秒事件数                |
+| `CHAT_LIMIT / CHAT_WINDOW_MS`  | `10 / 5,000 ms`     | 每用户聊天窗口                      |
+| 聊天文本上限                   | `500` 字符          | trim 后截断                         |
+| `MIN_THROW_INTERVAL_MS`        | `300 ms`            | 所有角色投掷物最小间隔              |
 
 投掷物实际冷却为 `max(角色冷却, 300 ms)`：普通用户 1000 ms、会员 500 ms、VIP 和管理员 300 ms。
 
