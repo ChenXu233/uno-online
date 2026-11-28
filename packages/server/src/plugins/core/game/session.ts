@@ -152,6 +152,7 @@ export class GameSession {
       flipSide: this.state.flipSide,
       drawStack: this.state.drawStack,
       pendingPenaltyDraws: this.state.pendingPenaltyDraws,
+      pendingPenaltyUntilColor: this.state.pendingPenaltyUntilColor ?? null,
       deckLeftCount: this.state.deckLeft.length,
       deckRightCount: this.state.deckRight.length,
       roundNumber: this.state.roundNumber,

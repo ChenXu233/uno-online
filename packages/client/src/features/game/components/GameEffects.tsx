@@ -6,6 +6,7 @@ import { useEffectiveUserId } from '../hooks/useEffectiveUserId';
 import { playSound } from '@/shared/sound/sound-manager';
 import { cn } from '@/shared/lib/utils';
 import { AVATAR_COLORS, AVATAR_EMOJIS } from '../constants/avatars';
+import { UNO_COLOR_LABEL as COLOR_LABEL } from '../constants/colors';
 import CardBack from './CardBack';
 
 interface Effect {
@@ -22,6 +23,7 @@ interface Effect {
   penaltyIndex?: number;
   penaltyAvatarUrl?: string | null;
   penaltyCount?: number;
+  penaltyLabel?: string;
   drawCount?: number;
 }
 
@@ -62,6 +64,7 @@ export default function GameEffects() {
   const topCard = useGameStore(s => s.discardPile[s.discardPile.length - 1]);
   const direction = useGameStore(s => s.direction);
   const lastAction = useGameStore(s => s.lastAction);
+  const penaltyUntilColor = useGameStore(s => s.pendingPenaltyUntilColor);
   const pendingDrawPlayerId = useGameStore(s => s.pendingDrawPlayerId);
   const pendingPenaltyDraws = useGameStore(s => s.pendingPenaltyDraws);
   const drawStack = useGameStore(s => s.drawStack);
@@ -207,6 +210,7 @@ export default function GameEffects() {
         penaltyIndex: penaltyIdx >= 0 ? penaltyIdx : undefined,
         penaltyAvatarUrl: penaltyPlayer?.avatarUrl,
         penaltyCount: lastAction.penaltyCount,
+        ...(penaltyUntilColor ? { penaltyLabel: `摸到${COLOR_LABEL[penaltyUntilColor]}为止` } : {}),
       });
     } else if (lastAction.type === 'CALL_UNO') {
       const caller = players.find(p => p.id === lastAction.playerId);
@@ -226,7 +230,9 @@ export default function GameEffects() {
 
       addEffect({
         type: 'accept',
-        text: `接受 +${lastAction.penaltyCount}!`,
+        text: penaltyUntilColor
+          ? `接受：摸到${COLOR_LABEL[penaltyUntilColor]}为止!`
+          : `接受 +${lastAction.penaltyCount}!`,
         targetName: accepter?.name,
         targetIndex: accepterIdx >= 0 ? accepterIdx : undefined,
         targetAvatarUrl: accepter?.avatarUrl,
@@ -249,7 +255,7 @@ export default function GameEffects() {
       });
       playSound('uno_catch');
     }
-  }, [lastAction, players, addEffect]);
+  }, [lastAction, players, penaltyUntilColor, addEffect]);
 
   const hasEffects = effects.length > 0;
 
@@ -429,7 +435,7 @@ export default function GameEffects() {
                   transition={{ delay: 0.1, duration: 0.3 }}
                   className="flex flex-col items-center gap-2"
                 >
-                  {effect.penaltyName && effect.penaltyCount && (
+                  {effect.penaltyName && (effect.penaltyCount || effect.penaltyLabel) && (
                     <div className="flex items-center gap-2">
                       {effect.penaltyIndex !== undefined && (
                         <EffectAvatar
@@ -439,14 +445,19 @@ export default function GameEffects() {
                         />
                       )}
                       <span className="text-2xl font-bold text-destructive">{effect.penaltyName}</span>
-                      <div className="flex items-center gap-1 ml-1">
-                        <div className="flex -space-x-1.5">
-                          {Array.from({ length: Math.min(effect.penaltyCount, 3) }).map((_, i) => (
-                            <CardBack key={i} small />
-                          ))}
+                      {/* 条件式罚摸（Wild Draw Color）张数不确定，只展示「摸到某色为止」 */}
+                      {effect.penaltyLabel ? (
+                        <span className="text-xl font-bold text-destructive ml-1">{effect.penaltyLabel}</span>
+                      ) : (
+                        <div className="flex items-center gap-1 ml-1">
+                          <div className="flex -space-x-1.5">
+                            {Array.from({ length: Math.min(effect.penaltyCount ?? 0, 3) }).map((_, i) => (
+                              <CardBack key={i} small />
+                            ))}
+                          </div>
+                          <span className="text-xl font-bold text-destructive">×{effect.penaltyCount}</span>
                         </div>
-                        <span className="text-xl font-bold text-destructive">×{effect.penaltyCount}</span>
-                      </div>
+                      )}
                     </div>
                   )}
                 </motion.div>

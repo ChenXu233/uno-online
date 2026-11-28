@@ -31,6 +31,8 @@ interface GameState {
   flipSide: FlipSide;
   drawStack: number;
   pendingPenaltyDraws: number;
+  /** 非 null 时罚摸是「摸到该色为止」（Flip 的 Wild Draw Color）。 */
+  pendingPenaltyUntilColor: Color | null;
   deckLeftCount: number;
   deckRightCount: number;
   discardPileCount: number;
@@ -79,6 +81,7 @@ export const useGameStore = create<GameState>(set => ({
   flipSide: 'light',
   drawStack: 0,
   pendingPenaltyDraws: 0,
+  pendingPenaltyUntilColor: null,
   deckLeftCount: 0,
   deckRightCount: 0,
   discardPileCount: 0,
@@ -145,6 +148,7 @@ export const useGameStore = create<GameState>(set => ({
         flipSide: view.flipSide,
         drawStack: view.drawStack,
         pendingPenaltyDraws: view.pendingPenaltyDraws,
+        pendingPenaltyUntilColor: view.pendingPenaltyUntilColor,
         deckLeftCount: view.deckLeftCount,
         deckRightCount: view.deckRightCount,
         discardPileCount: view.discardPileCount,
@@ -181,6 +185,7 @@ export const useGameStore = create<GameState>(set => ({
       flipSide: 'light',
       drawStack: 0,
       pendingPenaltyDraws: 0,
+      pendingPenaltyUntilColor: null,
       deckLeftCount: 0,
       deckRightCount: 0,
       discardPileCount: 0,

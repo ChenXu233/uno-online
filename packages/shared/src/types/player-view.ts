@@ -1,4 +1,4 @@
-import type { Card, CardBack } from './card.js';
+import type { Card, CardBack, Color } from './card.js';
 import type { GameState } from './game.js';
 import type { BotConfig } from './bot.js';
 import type { UserRole } from './role.js';
@@ -39,6 +39,8 @@ export interface PlayerView {
   flipSide: GameState['flipSide'];
   drawStack: number;
   pendingPenaltyDraws: number;
+  /** 非 null 时表示「摸到该色为止」的条件式罚摸（Flip 的 Wild Draw Color），此时 pendingPenaltyDraws 只是占位。 */
+  pendingPenaltyUntilColor: Color | null;
   deckLeftCount: number;
   deckRightCount: number;
   roundNumber: number;
