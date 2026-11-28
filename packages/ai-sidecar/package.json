@@ -1,0 +1,25 @@
+{
+  "name": "@uno-online/ai-sidecar",
+  "version": "0.15.0-beta.4",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "start": "node dist/index.js",
+    "build": "tsc && pnpm run build:copy-model",
+    "build:copy-model": "node -e \"const f=require('fs');f.mkdirSync('dist/models',{recursive:true});for(const n of ['uno-rl.onnx','uno-rl.manifest.json'])f.copyFileSync('src/models/'+n,'dist/models/'+n)\"",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@uno-online/shared": "workspace:*",
+    "esbuild": "^0.28.2",
+    "onnxruntime-node": "1.27.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.1",
+    "tsx": "^4.23.12",
+    "typescript": "^7.0.2",
+    "vitest": "^4.1.11"
+  }
+}

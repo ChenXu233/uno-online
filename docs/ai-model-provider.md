@@ -5,7 +5,24 @@ UNO Online 将 AI 分为两条互不覆盖的分支：
 - **内建 AI**：项目随包发布的规则 Bot 与经过哈希封存的内建 ONNX RL 模型。
 - **社区 AI 插件**：管理员安装的 `TypeScript` 策略，可选择携带自己的 ONNX 模型，也可只执行传统规则决策。
 
-社区插件只在服务启动时发现、校验、编译和创建 ONNX 会话。运行中不会扫描目录或热加载代码。管理员可在 `/admin/ai-plugins` 独立启停已经加载的插件；新增、替换或删除插件文件后必须重启服务。每个 RL Bot 必须显式记录 `aiProviderId`，系统不提供默认引擎。
+内建 RL 模型与社区插件都**运行在独立的 `packages/ai-sidecar` 进程**中。游戏服不再静态加载 `onnxruntime-node` 与 `esbuild`，只通过内网 HTTP 请求推理结果。
+
+社区插件只在 sidecar 启动时发现、校验、编译和创建 ONNX 会话。运行中不会扫描目录或热加载代码。管理员可在 `/admin/ai-plugins` 独立启停已经加载的插件；新增、替换或删除插件文件后必须重启 sidecar。每个 RL Bot 必须显式记录 `aiProviderId`，系统不提供默认引擎。
+
+## 运行位置：AI sidecar
+
+```text
+游戏服 (packages/server)                     ai-sidecar (packages/ai-sidecar)
+  room-events → rl-onnx                        AiProviderRegistry
+    → aiProviderRegistry.get(id)  ── HTTP ──▶    ├─ 内建 ONNX 模型（onnxruntime-node）
+    → 规则机器人降级（本地）                       └─ 社区插件（esbuild 转译 + node:vm）
+```
+
+- 边界就是 `AiProvider` 接口（`packages/shared/src/ai/provider.ts` 的 `decide(request, signal)`）。`AiDecisionRequest` 自带 `candidates` 与 `communityData`，sidecar 不需要访问任何游戏状态。
+- 游戏服对 sidecar **没有硬依赖**：`UNO_AI_SIDECAR_URL` 未配置、sidecar 未部署或中途宕机时，游戏服照常启动、正常对局，RL Bot 自动退回公平规则机器人（并只警告一次，不刷屏）。
+- sidecar 拥有社区插件代码，但**不再与 SQLite、Redis 凭据、JWT secret 同进程**；崩溃或 OOM 也不会拖垮游戏服。
+- 决策超时双侧生效：游戏服用 `UNO_AI_DECISION_TIMEOUT_MS` 中止请求，sidecar 用请求体内的 `deadlineMs` 中止推理并立即返回 504。
+- sidecar 未配置 `UNO_AI_SIDECAR_TOKEN` 时**拒绝启动**，即使只在内网也不允许匿名调用。完整变量列表见下文[配置项](#配置项)与仓库根目录的 `.env.example`。
 
 ## 核心边界
 
@@ -13,7 +30,7 @@ UNO Online 将 AI 分为两条互不覆盖的分支：
 
 因此插件可以实现公平 AI，也可以明确实现读取对手手牌或摸牌堆的“作弊难度”，但它始终不能绕过规则引擎执行非法操作。
 
-社区插件是管理员审核的可信本地代码，拥有服务端进程权限。`dataAccess` 只用于能力和公平性标识。VM 负责限制动态代码生成和同步执行时间，不是安全沙箱。
+社区插件是管理员审核的可信本地代码，拥有 **ai-sidecar 进程**权限；它与游戏服进程隔离，因此插件崩溃、OOM 或恶意耗时不会影响对局主进程，但仍能读取该进程可见的环境变量，不要向 sidecar 注入游戏服密钥。`dataAccess` 只用于能力和公平性标识。VM 负责限制动态代码生成和同步执行时间，不是安全沙箱。
 
 ## 目录结构
 
@@ -27,9 +44,9 @@ data/ai-plugins/
     └── model.onnx        # 可选
 ```
 
-目录可通过 `UNO_AI_PLUGINS_DIR` 修改。每个一级子目录代表一个插件，清单文件固定命名为 `ai-plugin.json`。
+目录可通过 `UNO_AI_PLUGINS_DIR` 修改，路径相对于 **sidecar 进程**的工作目录。每个一级子目录代表一个插件，清单文件固定命名为 `ai-plugin.json`。
 
-使用仓库内的 Docker Compose 时，宿主机插件目录默认为 `data/ai-plugins/`，并只读挂载到容器的 `/ai/plugins`；启停状态写入宿主机 `data/ai-plugin-state/settings.json`。可分别通过 `UNO_AI_PLUGINS_HOST_DIR` 和 `UNO_AI_PLUGIN_STATE_HOST_DIR` 修改这两个宿主目录。Compose 会把插件超时和 ONNX 执行后端配置显式传入服务容器。
+使用仓库内的 Docker Compose 时，宿主机插件目录默认为 `data/ai-plugins/`，并只读挂载到 **ai-sidecar 容器**的 `/ai/plugins`；启停状态写入宿主机 `data/ai-plugin-state/settings.json`。可分别通过 `UNO_AI_PLUGINS_HOST_DIR` 和 `UNO_AI_PLUGIN_STATE_HOST_DIR` 修改这两个宿主目录。Compose 会把插件目录、超时和 ONNX 执行后端配置显式传入 sidecar 容器；游戏服只需要 `UNO_AI_SIDECAR_URL` 与 `UNO_AI_SIDECAR_TOKEN`。
 
 ## `ai-plugin.json`
 
@@ -57,7 +74,7 @@ data/ai-plugins/
 }
 ```
 
-纯传统决策插件直接省略 `onnx`。文件名必须是插件目录内的单个本地文件名，不能使用绝对路径、子目录或 `..`。服务启动时会校验入口与 ONNX 的 SHA-256、编译策略并创建模型会话；社区模型没有宿主规定的输入名、输出名、特征数或张量形状。SHA-256 只验证文件与清单一致，不能证明作者或内容可信。
+纯传统决策插件直接省略 `onnx`。文件名必须是插件目录内的单个本地文件名，不能使用绝对路径、子目录或 `..`。sidecar 启动时会校验入口与 ONNX 的 SHA-256、编译策略并创建模型会话；社区模型没有宿主规定的输入名、输出名、特征数或张量形状。SHA-256 只验证文件与清单一致，不能证明作者或内容可信。
 
 `featureSchema` 只声明宿主提供的候选特征版本，不是社区 ONNX 的输入协议。插件可以完全不用候选特征，也可以把已获授权的任意场内数据转换成自己的模型输入。
 
@@ -205,18 +222,48 @@ interface PrepareOnnxResult {
 
 ## 管理与选择
 
-- 停用只阻止新决策选用插件，不卸载或重新执行 TypeScript。
+- 停用只阻止新决策选用插件，不卸载或重新执行 TypeScript；sidecar 会持久化启停状态，游戏服的缓存随快照刷新。
 - 新建 AI Bot 使用 `room:add_bot` 的 `{ difficulty: 'rl', aiProviderId }` 分支；现有 Bot 使用 `room:set_bot_ai` 选择一个已启用且适配当前人数与村规的插件。普通人机请求不能携带 `aiProviderId`。
-- `room:list_ai_providers` 使用 `{ intent: 'add' | 'switch' }` 区分新增 Bot 与切换现有 Bot，只返回已启用且适配对应人数和当前村规的内建 AI 与社区插件。
-- 显式选择的插件被停用或单次执行失败时，该回合使用公平规则策略，避免牌局被插件异常卡死；新建 RL Bot 未提供 `aiProviderId` 会直接被拒绝。
+- `room:list_ai_providers` 使用 `{ intent: 'add' | 'switch' }` 区分新增 Bot 与切换现有 Bot，只返回已启用且适配对应人数和当前村规的内建 AI 与社区插件；数据来自游戏服缓存的 sidecar 元数据。
+- 显式选择的插件被停用、sidecar 不可用或单次执行失败时，该回合使用公平规则策略，避免牌局被插件异常卡死；新建 RL Bot 未提供 `aiProviderId` 会直接被拒绝。
+
+## sidecar HTTP 契约
+
+sidecar 只监听内网（默认 `0.0.0.0:3010`），除健康检查外所有接口要求请求头 `x-uno-ai-token`，服务端用 `crypto.timingSafeEqual` 常量时间比较，长度不一致直接拒绝。错误响应统一为 `{ "error": string }`。
+
+| 方法与路径                 | 请求体                                       | 成功响应                                                          | 失败                                                                                       |
+| -------------------------- | -------------------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `GET /healthz`             | —                                            | `{ status: 'ok', providers: number, ort: boolean }`（不需要令牌） | —                                                                                          |
+| `GET /v1/providers`        | —                                            | `{ providers: AiProviderSummary[] }`（含 `enabled` 标记）         | 401                                                                                        |
+| `GET /v1/snapshot`         | —                                            | `AiRegistrySnapshot`                                              | 401 / 500                                                                                  |
+| `POST /v1/decide`          | `{ providerId, request: AiDecisionRequest }` | `{ decision: AiProviderDecision }`                                | 400 参数非法 / 401 / 404 引擎不存在或已停用 / 504 超出 `request.deadlineMs` / 500 推理失败 |
+| `POST /v1/plugins/enabled` | `{ id, enabled }`                            | `AiRegistrySnapshot`                                              | 400 内置引擎或参数非法 / 401 / 404 插件不存在                                              |
+
+请求体上限 16 MiB。`POST /v1/decide` 在 `request.deadlineMs` 到期或客户端断开时立即中止推理并把 504 回给调用方，不等待推理自行结束；ORT 会话固定 `intraOpNumThreads: 1`、`interOpNumThreads: 1`，避免与游戏服抢 CPU。收到 `SIGTERM`/`SIGINT` 时 sidecar 先释放全部 ONNX 会话，再关闭 HTTP 监听。
+
+契约类型与常量统一定义在 `@uno-online/shared` 的 `packages/shared/src/ai/`（`provider.ts`、`registry.ts`、`sidecar.ts`）。游戏服侧实现位于 `packages/server/src/ai/remote-provider.ts` 与 `remote-registry.ts`，sidecar 侧位于 `packages/ai-sidecar/src/server.ts`。
+
+### 游戏服侧的缓存与探测
+
+- 启动时后台探测 `GET /v1/providers`，失败按 5s / 15s / 60s 退避重试，连上后每 60s 刷新一次；探测不阻塞游戏服启动。
+- `get(providerId)` 只读内存缓存，不做网络 IO；每次机器人决策都会调用它。
+- `listEnabled()` 读缓存：sidecar 未部署时返回 `[]`，客户端 AI 菜单显示「暂无可用的 AI 引擎」，这是既有降级行为。
+- `snapshot()` 代理 `GET /v1/snapshot`；sidecar 不可用时返回结构合法的空快照（`initializedAt: ''`、`providers: []`、`loadFailures: []`），不会让管理后台 500。
+- `setCommunityPluginEnabled()` 代理 sidecar；sidecar 不可用时直接抛「AI 推理服务未启用，无法修改 AI 插件状态」，内置引擎在缓存命中时本地拒绝（管理后台映射为 400），只有 sidecar 明确 404 才映射为「AI 插件不存在」。
+- 决策失败会触发一次节流的重新探测（最少间隔 5s），sidecar 恢复后 AI 自动重新可用。
 
 ## 配置项
 
-| 环境变量                       |                         默认值 | 说明                                |
-| ------------------------------ | -----------------------------: | ----------------------------------- |
-| `UNO_AI_PLUGINS_DIR`           |              `data/ai-plugins` | 社区插件根目录                      |
-| `UNO_AI_PLUGIN_SETTINGS_FILE`  | `data/ai-plugin-settings.json` | 管理状态持久化文件                  |
-| `UNO_AI_DECISION_TIMEOUT_MS`   |                         `1500` | 单次完整插件决策上限（毫秒）        |
-| `UNO_RL_ONNX_EP`               |                          `cpu` | `cpu`、`cuda` 或 `dml`              |
-| `UNO_AI_PLUGINS_HOST_DIR`      |            `./data/ai-plugins` | Docker Compose 的宿主机插件目录     |
-| `UNO_AI_PLUGIN_STATE_HOST_DIR` |       `./data/ai-plugin-state` | Docker Compose 的宿主机管理状态目录 |
+| 环境变量                       | 读取方         |                         默认值 | 说明                                                       |
+| ------------------------------ | -------------- | -----------------------------: | ---------------------------------------------------------- |
+| `UNO_AI_SIDECAR_URL`           | 游戏服         |                             空 | sidecar 地址；空表示不部署 AI                              |
+| `UNO_AI_SIDECAR_TOKEN`         | 游戏服+sidecar |                     无（必填） | 内网共享令牌，两侧必须一致                                 |
+| `UNO_AI_SIDECAR_PORT`          | sidecar        |                         `3010` | sidecar 监听端口                                           |
+| `UNO_AI_PLUGINS_DIR`           | sidecar        |              `data/ai-plugins` | 社区插件根目录                                             |
+| `UNO_AI_PLUGIN_SETTINGS_FILE`  | sidecar        | `data/ai-plugin-settings.json` | 管理状态持久化文件                                         |
+| `UNO_AI_DECISION_TIMEOUT_MS`   | 游戏服         |                         `1500` | 单次完整决策上限（毫秒）；侧通过 `deadlineMs` 使用同一预算 |
+| `UNO_RL_ONNX_EP`               | sidecar        |                          `cpu` | `cpu`、`cuda` 或 `dml`                                     |
+| `UNO_AI_PLUGINS_HOST_DIR`      | Compose        |            `./data/ai-plugins` | Docker Compose 的宿主机插件目录                            |
+| `UNO_AI_PLUGIN_STATE_HOST_DIR` | Compose        |       `./data/ai-plugin-state` | Docker Compose 的宿主机管理状态目录                        |
+
+游戏服不会读取 `UNO_AI_PLUGINS_DIR`、`UNO_AI_PLUGIN_SETTINGS_FILE`、`UNO_RL_ONNX_EP`，这些变量只对 sidecar 生效；sidecar 不读取 `UNO_AI_DECISION_TIMEOUT_MS`，改用每次请求里的 `deadlineMs`。

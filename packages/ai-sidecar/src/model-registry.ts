@@ -2,21 +2,24 @@ import { readFile, readdir, mkdir, rename, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  AI_FEATURE_SCHEMA,
+  AI_PLUGIN_DATA_ACCESS,
+  AiPluginNotFoundError,
+  BuiltInAiPluginMutationError,
   DEFAULT_HOUSE_RULES,
   RL_FEATURE_COUNT,
   RL_RECENT_DISCARD_SLOTS,
   RL_RECENT_DISCARD_TOKEN_SIZE,
   RL_SEQUENCE_FEATURE_OFFSET,
   RL_TEACHER_FEATURE_INDEX,
-} from '@uno-online/shared';
-import {
-  AI_FEATURE_SCHEMA,
-  AI_PLUGIN_DATA_ACCESS,
-  type AiProvider,
-  type AiProviderMetadata,
   type AiPluginDataAccess,
   type AiPluginFairness,
-} from './provider.js';
+  type AiPluginLoadFailure,
+  type AiProvider,
+  type AiProviderMetadata,
+  type AiProviderSummary,
+  type AiRegistrySnapshot,
+} from '@uno-online/shared';
 import { OnnxValueProvider } from './onnx-provider.js';
 import { sha256 } from './onnx-runtime.js';
 import {
@@ -25,7 +28,7 @@ import {
   type CommunityPluginOnnxManifest,
 } from './community-plugin.js';
 
-const defaultAiDataRoot = fileURLToPath(new URL('../../../../data/', import.meta.url));
+const defaultAiDataRoot = fileURLToPath(new URL('../../../data/', import.meta.url));
 
 export interface RlOnnxManifest {
   schemaVersion: number;
@@ -48,48 +51,6 @@ export interface RlOnnxManifest {
 
 interface AiPluginSettingsFile {
   disabledCommunityPluginIds: string[];
-}
-
-export interface AiProviderSummary {
-  id: string;
-  displayName: string;
-  version: string;
-  source: 'builtin' | 'community';
-  usesOnnx: boolean;
-  dataAccess: AiPluginDataAccess[];
-  fairness: AiPluginFairness;
-  capabilities: {
-    minPlayers: number;
-    maxPlayers: number;
-    supportedHouseRules: 'all' | readonly string[];
-  };
-  enabled: boolean;
-}
-
-export interface AiPluginLoadFailure {
-  packageDirectory: string;
-  message: string;
-}
-
-export interface AiRegistrySnapshot {
-  initializedAt: string;
-  communityPluginsDirectory: string;
-  providers: AiProviderSummary[];
-  loadFailures: AiPluginLoadFailure[];
-}
-
-export class AiPluginNotFoundError extends Error {
-  constructor() {
-    super('AI 插件不存在');
-    this.name = 'AiPluginNotFoundError';
-  }
-}
-
-export class BuiltInAiPluginMutationError extends Error {
-  constructor() {
-    super('内置 AI 插件不能停用');
-    this.name = 'BuiltInAiPluginMutationError';
-  }
 }
 
 export const BUILTIN_AI_PROVIDER_ID = 'builtin-rl-v1';

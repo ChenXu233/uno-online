@@ -39,6 +39,9 @@ export async function loadOnnxSession(options: {
     executionMode: 'sequential',
     enableCpuMemArena: true,
     enableMemPattern: true,
+    // 常驻 sidecar 与游戏服可能同机部署，限制推理线程，避免抢占游戏服 CPU（实施方案 §6.3）。
+    intraOpNumThreads: 1,
+    interOpNumThreads: 1,
     logSeverityLevel: 3,
   });
 }

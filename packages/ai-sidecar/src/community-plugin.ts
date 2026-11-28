@@ -9,7 +9,7 @@ import type {
   AiProviderDecision,
   AiProviderMetadata,
   AiPluginDataAccess,
-} from './provider.js';
+} from '@uno-online/shared';
 import {
   CommunityOnnxRuntime,
   type CommunityOnnxModelMetadata,

@@ -1,26 +1,24 @@
 import { randomUUID } from 'node:crypto';
 import type { AutomationCycleGuard, GameAction, GameState } from '@uno-online/shared';
 import {
+  AI_FEATURE_SCHEMA,
   automationStateFingerprint,
   canonicalizeRlPlans,
   chooseBotAction,
   chooseFairRuleBotAction,
+  enabledHouseRuleNames,
   encodeRlActionPlan,
   enumerateLegalActionPlans,
   heuristicRlPlanScore,
-  rlPlanKey,
-} from '@uno-online/shared';
-import {
-  AI_FEATURE_SCHEMA,
-  enabledHouseRuleNames,
   providerSupportsContext,
+  rlPlanKey,
   type AiCandidateInput,
   type AiDecisionRequest,
   type AiPluginDataAccess,
   type AiProvider,
   type AiProviderDecision,
-} from './provider.js';
-import { aiProviderRegistry } from './model-registry.js';
+} from '@uno-online/shared';
+import { aiProviderRegistry } from './remote-registry.js';
 
 interface AiTurnDecision {
   actions: GameAction[];

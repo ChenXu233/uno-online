@@ -151,8 +151,24 @@ docker compose --env-file .env.secrets up -d --no-deps --wait caddy
 - `WEBAUTHN_RP_ID`：可选；WebAuthn 依赖方 ID，默认从请求 hostname 推断。支持逗号分隔多值。
 - `WEBAUTHN_ORIGIN`：可选；WebAuthn 允许的 origin，默认从请求推断。支持逗号分隔多值。
 - `MUMBLE_*` / `MUMBLE_ICE_*`：语音服务和房间语音频道管理配置。
+- `UNO_AI_SIDECAR_URL` / `UNO_AI_SIDECAR_TOKEN`：可选；指向 AI 推理 sidecar。未配置时游戏服照常运行，AI 菜单为空、RL Bot 退回规则机器人。
+- `UNO_AI_SIDECAR_PORT`：仅在 sidecar 容器内生效，默认 `3010`。
 
 完整变量列表以仓库根目录的 `.env.example` 为准。
+
+### AI 推理 sidecar（可选）
+
+AI 推理已外置到独立进程/容器 `packages/ai-sidecar`（`onnxruntime-node` 与 `esbuild` 只在该容器内）。它是**可选部署**：
+
+- 游戏服对 sidecar **没有硬依赖**。不部署、sidecar 启动失败或运行中崩溃时，游戏服正常启动、正常对局，RL 难度的机器人自动退回公平规则机器人，客户端 AI 菜单显示「暂无可用的 AI 引擎」。
+- 因此 **不要** 给 `server` 增加 `depends_on: ai-sidecar`，也不要让 server 的健康检查依赖 sidecar；`server` 的启动顺序不能被 AI 阻塞。
+- 需要 AI 功能时，两个容器必须配置完全相同的 `UNO_AI_SIDECAR_TOKEN`，并把 `UNO_AI_SIDECAR_URL` 指向 sidecar，例如 `http://ai-sidecar:3010`。sidecar 未配置令牌时会拒绝启动。
+- sidecar 只需内网访问，不要把它映射到公网端口；它监听的 `3010` 只给游戏服使用，健康检查用 `GET /healthz`（不需要令牌）。
+- 卷：社区插件目录以只读方式挂载到 `/ai/plugins`（宿主机默认 `./data/ai-plugins`），启停状态目录挂载到 `/ai/state`（宿主机默认 `./data/ai-plugin-state`）。删掉这两个卷只会丢失插件与启停状态，不影响游戏数据。
+- sidecar 必须接收 `SIGTERM`：它先释放 ONNX 会话再关闭 HTTP 监听。Compose 的默认 30 秒停机宽限足够，不要 `SIGKILL`。
+- 内存提示：使用 RL 机器人时内存总量不会因为拆分而减少，只是从 game server 转移到 sidecar；收益是隔离性，以及「不部署就完全不加载 ORT/esbuild」。建议给 sidecar 设置 `deploy.resources.limits.memory`。
+
+`Dockerfile` 目前只有 `server` 与 `caddy` 两个 target，`docker-compose.yml` 也还没有 ai-sidecar service；新增镜像 target、compose 服务与健康检查属于后续 Docker 阶段的工作。
 
 ## 运行时状态发布策略
 

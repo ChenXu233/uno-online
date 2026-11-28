@@ -1,5 +1,5 @@
-import { DEFAULT_HOUSE_RULES } from '@uno-online/shared';
-import type { HouseRules } from '@uno-online/shared';
+import { DEFAULT_HOUSE_RULES } from '../types/house-rules.js';
+import type { HouseRules } from '../types/house-rules.js';
 
 export const AI_FEATURE_SCHEMA = 'uno.rl.action-value.577.v1';
 

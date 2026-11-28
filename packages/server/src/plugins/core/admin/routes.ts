@@ -5,7 +5,11 @@ import type { UserRole } from '@uno-online/shared';
 import { PROTOCOL_VERSION, isUserRole } from '@uno-online/shared';
 import type { PluginContext } from '../../../plugin-context.js';
 import { resolveAvatar } from '../../../db/user-repo.js';
-import { AiPluginNotFoundError, BuiltInAiPluginMutationError, aiProviderRegistry } from '../../../ai/model-registry.js';
+import {
+  AiPluginNotFoundError,
+  BuiltInAiPluginMutationError,
+  aiProviderRegistry,
+} from '../../../ai/remote-registry.js';
 import { loadGameState } from '../game/state-store.js';
 import { getRoom, getRoomSeats, getRoomSpectators, getUserRoom } from '../room/store.js';
 import { adminOnly } from './middleware.js';

@@ -12,7 +12,7 @@ import { dissolveRoom } from './ws/room-lifecycle.js';
 import { createKvStore } from './kv/index.js';
 import { initializeRuntimeState, RUNTIME_STATE_GENERATION } from './kv/runtime-state.js';
 import type { PluginContext } from './plugin-context.js';
-import { aiProviderRegistry } from './ai/model-registry.js';
+import { aiProviderRegistry } from './ai/remote-registry.js';
 import type { SocketData } from './ws/types.js';
 
 export function registerSocketIoShutdownHook(
@@ -36,8 +36,8 @@ export function registerSocketIoShutdownHook(
 export async function createApp(config: Config) {
   const fastify = Fastify({ logger: true });
 
-  // Community AI plugins contain administrator-installed TypeScript code and
-  // optional ONNX sessions. Discover and compile them exactly once at startup.
+  // AI 推理跑在独立的 ai-sidecar 进程里；这里只启动后台探测，不阻塞游戏服启动，
+  // sidecar 未部署或宕机时 AI 机器人自动退回公平规则策略。
   await aiProviderRegistry.initialize();
   fastify.addHook('onClose', async () => {
     await aiProviderRegistry.dispose();

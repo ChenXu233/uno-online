@@ -6,7 +6,8 @@
   "scripts": {
     "test": "node --test tests/harness-config.test.mjs tests/port-guard.test.mjs tests/startup-guard.test.mjs",
     "visual": "node visual.mjs",
-    "smoke": "node smoke.mjs"
+    "smoke": "node smoke.mjs",
+    "flip-demo": "node flip-demo.mjs"
   },
   "dependencies": {
     "playwright-core": "^1.62.1"

@@ -16,7 +16,8 @@ export async function loadPlugins(fastify: FastifyInstance, ctx: PluginContext):
       await api.register(serverInfoPlugin, { ctx });
       await api.register(spectatePlugin, { ctx });
       await api.register(apiKeyPlugin, { ctx });
-      api.get('/health', async () => ({ status: 'ok' }));
+      // voiceEnabled 与 /api/server/info 同源，便于运维直接确认当前部署形态。
+      api.get('/health', async () => ({ status: 'ok', voiceEnabled: ctx.config.mumbleIce.enabled }));
     },
     { prefix: '/api' },
   );

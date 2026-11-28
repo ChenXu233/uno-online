@@ -55,6 +55,31 @@ importers:
         specifier: ^8.2.1
         version: 8.2.1(@types/node@22.20.1)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.12)
 
+  packages/ai-sidecar:
+    dependencies:
+      '@uno-online/shared':
+        specifier: workspace:*
+        version: link:../shared
+      esbuild:
+        specifier: ^0.28.2
+        version: 0.28.2
+      onnxruntime-node:
+        specifier: 1.27.0
+        version: 1.27.0
+    devDependencies:
+      '@types/node':
+        specifier: ^22.20.1
+        version: 22.20.1
+      tsx:
+        specifier: ^4.23.12
+        version: 4.23.12
+      typescript:
+        specifier: ^7.0.2
+        version: 7.0.2
+      vitest:
+        specifier: ^4.1.11
+        version: 4.1.11(@types/node@22.20.1)(vite@8.2.1(@types/node@22.20.1)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.12))
+
   packages/client:
     dependencies:
       '@fontsource-variable/fredoka':
@@ -200,9 +225,6 @@ importers:
       dotenv:
         specifier: ^17.4.2
         version: 17.4.2
-      esbuild:
-        specifier: ^0.28.2
-        version: 0.28.2
       fastify:
         specifier: ^5.12.0
         version: 5.12.0
@@ -215,9 +237,6 @@ importers:
       kysely:
         specifier: ^0.29.5
         version: 0.29.5
-      onnxruntime-node:
-        specifier: 1.27.0
-        version: 1.27.0
       sharp:
         specifier: ^0.35.3
         version: 0.35.3(@types/node@22.20.1)

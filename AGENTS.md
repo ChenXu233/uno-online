@@ -4,10 +4,11 @@
 
 ## 项目结构
 
-pnpm monorepo，共六个包：
+pnpm monorepo，共七个包：
 
 - `packages/shared` — 游戏类型、Socket 协议、规则引擎和常量；纯逻辑，无 IO 依赖
-- `packages/server` — Fastify + Socket.IO 后端；SQLite 用户数据、Redis 运行时状态、AI 插件和语音频道管理
+- `packages/server` — Fastify + Socket.IO 后端；SQLite 用户数据、Redis 运行时状态、AI 注册表代理和语音频道管理
+- `packages/ai-sidecar` — 独立 AI 推理进程；内建 ONNX 模型与社区 AI 插件的 HTTP sidecar（`onnxruntime-node`、`esbuild` 只在这里）
 - `packages/client` — React 19 + Vite 8 前端；Tailwind CSS v4，Feature 模块架构
 - `packages/admin` — 独立 React 管理后台
 - `packages/mcp` — MCP 服务端；通过 API Key 连接游戏 Socket.IO 服务
@@ -44,8 +45,9 @@ auth, profile, admin, server-info, spectate, api-key
 `packages/server/src/ws/socket-handler.ts` 统一装配，领域逻辑位于 `src/ws/` 与
 `src/plugins/core/{room,game,interaction}/`。
 
-`PluginContext` 只注入数据库、KV、Socket.IO 和配置等共享依赖。社区 AI provider 位于
-`packages/server/src/ai/`，由 `aiProviderRegistry` 在服务启动和关闭时统一管理。
+`PluginContext` 只注入数据库、KV、Socket.IO 和配置等共享依赖。AI 推理外置在
+`packages/ai-sidecar`，核心侧由 `aiProviderRegistry`（`packages/server/src/ai/remote-registry.ts`）
+远程代理；sidecar 未部署或不可用时 AI 机器人自动退回规则机器人，游戏服对 sidecar 没有硬依赖。
 
 ### 客户端
 
@@ -76,8 +78,8 @@ Socket.IO 房间适配器仍由单个服务端进程持有，因此当前不能�
 - pnpm 固定为 `10.11.0`，以根 `package.json#packageManager` 为准
 - 全 ESM（所有包均为 `"type": "module"`）
 - TypeScript strict mode；类型导入使用 `import type`
-- workspace 的 `tsc` 统一使用 TypeScript 7；server 启动时通过 `esbuild` 转译社区 AI 插件，运行时不依赖
-  TypeScript Compiler API
+- workspace 的 `tsc` 统一使用 TypeScript 7；`packages/ai-sidecar` 启动时通过 `esbuild` 转译社区 AI 插件，
+  游戏服运行时不依赖 TypeScript Compiler API
 - 文本文件默认 LF；仅 `*.bat` 和 `*.cmd` 使用 CRLF，以 `.gitattributes` 为准
 - Prettier 固定为 `3.9.6`，配置以 `.prettierrc.json` 为准
 - `pnpm format` 格式化全仓；`pnpm format:check` 只检查；不要手工格式化 `.prettierignore` 中的生成文件
@@ -118,8 +120,8 @@ pnpm --filter admin dev                                         # 管理后台 :
 ## 常用命令
 
 ```bash
-pnpm test                                      # 先检查格式，再运行 shared/server/client/mcp/e2e 测试
-pnpm build                                     # 构建 shared/server/client/admin/mcp
+pnpm test                                      # 先检查格式，再运行 shared/server/ai-sidecar/client/mcp/e2e 测试
+pnpm build                                     # 构建 shared/server/ai-sidecar/client/admin/mcp
 pnpm format                                    # 按固定配置格式化全仓
 pnpm format:check                              # 只检查格式
 pnpm --filter shared test                      # 最快的纯逻辑测试
@@ -176,7 +178,7 @@ src/
 ├── tools/
 │   ├── room.ts           # 10 个房间管理工具
 │   ├── game.ts           # 11 个游戏操作工具
-│   └── query.ts          # 4 个查询工具
+│   └── query.ts          # 5 个查询工具
 ├── utils.ts
 └── types.ts
 ```
