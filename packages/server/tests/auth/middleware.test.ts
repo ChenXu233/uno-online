@@ -50,6 +50,7 @@ describe('Socket API-key authentication', () => {
         targetScore: 500,
         houseRules: DEFAULT_HOUSE_RULES,
         allowSpectators: true,
+        gameMode: 'classic' as const,
         spectatorMode: 'hidden',
       },
       identity!.avatarUrl,

@@ -55,6 +55,7 @@ async function seedDepartedRoom(suffix: string, status: 'waiting' | 'playing'): 
       targetScore: 500,
       houseRules: DEFAULT_HOUSE_RULES,
       allowSpectators: true,
+      gameMode: 'classic' as const,
       spectatorMode: 'hidden',
     },
     null,
@@ -106,6 +107,7 @@ describe('startup explicit-departure reconciliation', () => {
         targetScore: 500,
         houseRules: DEFAULT_HOUSE_RULES,
         allowSpectators: true,
+        gameMode: 'classic' as const,
         spectatorMode: 'hidden',
       },
       null,
@@ -160,6 +162,7 @@ describe('startup explicit-departure reconciliation', () => {
         targetScore: 500,
         houseRules: DEFAULT_HOUSE_RULES,
         allowSpectators: true,
+        gameMode: 'classic' as const,
         spectatorMode: 'hidden',
       },
       null,
@@ -279,6 +282,7 @@ describe('startup explicit-departure reconciliation', () => {
       targetScore: 500,
       houseRules: DEFAULT_HOUSE_RULES,
       allowSpectators: true,
+      gameMode: 'classic' as const,
       spectatorMode: 'hidden',
     });
     await takeSeat(localKv, 'REUSED1', 0, {
@@ -320,6 +324,7 @@ describe('startup explicit-departure reconciliation', () => {
       targetScore: 500,
       houseRules: DEFAULT_HOUSE_RULES,
       allowSpectators: true,
+      gameMode: 'classic' as const,
       spectatorMode: 'hidden',
     });
     await takeSeat(localKv, 'CORRUPT1', 0, {
@@ -407,6 +412,7 @@ async function seedTornActiveRoom(
     targetScore: 500,
     houseRules: DEFAULT_HOUSE_RULES,
     allowSpectators: true,
+    gameMode: 'classic' as const,
     spectatorMode: 'hidden',
   });
   await Promise.all([

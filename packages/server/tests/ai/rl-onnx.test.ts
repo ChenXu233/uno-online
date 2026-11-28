@@ -1,16 +1,17 @@
-import { readFile } from 'node:fs/promises';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { canonicalizeRlPlans, enumerateLegalActionPlans, initializeGame, rlPlanKey } from '@uno-online/shared';
-import { chooseBotActionWithAi, buildCommunityData } from '../../src/ai/rl-onnx.js';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
-  aiProviderRegistry,
-  BUILTIN_AI_PROVIDER_ID,
-  validateManifest,
-  type RlOnnxManifest,
-} from '../../src/ai/model-registry.js';
-import type { AiProvider } from '../../src/ai/provider.js';
+  canonicalizeRlPlans,
+  enumerateLegalActionPlans,
+  initializeGame,
+  rlPlanKey,
+  type AiDecisionRequest,
+  type AiProvider,
+} from '@uno-online/shared';
+import { chooseBotActionWithAi, buildCommunityData } from '../../src/ai/rl-onnx.js';
+import { aiProviderRegistry } from '../../src/ai/remote-registry.js';
 
 const originalRandom = Math.random;
+const originalSidecarUrl = process.env['UNO_AI_SIDECAR_URL'];
 
 function seededRandom(seed: number): () => number {
   let state = seed >>> 0;
@@ -20,64 +21,52 @@ function seededRandom(seed: number): () => number {
   };
 }
 
-async function productionFiles(): Promise<[Uint8Array, RlOnnxManifest]> {
-  const [modelBytes, manifestText] = await Promise.all([
-    readFile(new URL('../../src/ai/models/uno-rl.onnx', import.meta.url)),
-    readFile(new URL('../../src/ai/models/uno-rl.manifest.json', import.meta.url), 'utf8'),
-  ]);
-  return [modelBytes, JSON.parse(manifestText) as RlOnnxManifest];
+function twoPlayerState(playerIds: [string, string] = ['p0', 'p1'], aiProviderId = 'stub-provider') {
+  return initializeGame(
+    playerIds.map(id => ({
+      id,
+      name: `Bot ${id}`,
+      isBot: true,
+      botConfig: { difficulty: 'rl' as const, personality: 'strategic' as const, aiProviderId },
+    })),
+  );
 }
 
-describe('server production ONNX RL runtime', () => {
+function stubProvider(id: string, decide: (request: AiDecisionRequest) => Promise<unknown>): AiProvider {
+  return {
+    metadata: {
+      id,
+      displayName: id,
+      version: '1.0.0',
+      source: 'community',
+      usesOnnx: true,
+      dataAccess: ['candidate-features'],
+      fairness: 'fair',
+      capabilities: { minPlayers: 2, maxPlayers: 10, supportedHouseRules: 'all' },
+    },
+    decide: decide as AiProvider['decide'],
+    async dispose() {},
+  };
+}
+
+describe('server AI 决策编排（推理已外置到 ai-sidecar）', () => {
   beforeAll(() => {
     Math.random = seededRandom(20_261_107);
+    // 默认走「sidecar 未部署」的降级路径：registry 没有 provider，AI 机器人退回公平规则策略。
+    delete process.env['UNO_AI_SIDECAR_URL'];
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   afterAll(() => {
     Math.random = originalRandom;
+    if (originalSidecarUrl === undefined) delete process.env['UNO_AI_SIDECAR_URL'];
+    else process.env['UNO_AI_SIDECAR_URL'] = originalSidecarUrl;
   });
 
-  it('loads the hash-checked bundled model', async () => {
-    await expect(aiProviderRegistry.get(BUILTIN_AI_PROVIDER_ID)).resolves.toMatchObject({
-      metadata: { id: BUILTIN_AI_PROVIDER_ID },
-    });
-  });
-
-  it('accepts only the sealed production manifest contract', async () => {
-    const [modelBytes, manifest] = await productionFiles();
-
-    expect(() => validateManifest(manifest, modelBytes)).not.toThrow();
-    expect(() =>
-      validateManifest(
-        {
-          ...manifest,
-          architecture: 'unsupported',
-        },
-        modelBytes,
-      ),
-    ).toThrow('unsupported production ONNX manifest');
-    expect(() =>
-      validateManifest(
-        {
-          ...manifest,
-          featureCount: manifest.featureCount + 1,
-        },
-        modelBytes,
-      ),
-    ).toThrow('feature contract mismatch');
-    expect(() =>
-      validateManifest(
-        {
-          ...manifest,
-          safetyValueFeatureIndex: 0,
-        },
-        modelBytes,
-      ),
-    ).toThrow('safety contract mismatch');
-    expect(() => validateManifest(manifest, new Uint8Array(modelBytes.length))).toThrow('integrity check failed');
-  });
-
-  it('returns a deterministic legal action across shuffled states', async () => {
+  it('在没有可用 AI 引擎时仍为每个状态返回确定性合法动作', async () => {
     for (let game = 0; game < 32; game++) {
       const state = initializeGame(
         Array.from({ length: 2 + (game % 9) }, (_, index) => ({
@@ -130,20 +119,43 @@ describe('server production ONNX RL runtime', () => {
     });
   });
 
+  it('应用远程 provider 返回的候选分值', async () => {
+    const state = twoPlayerState();
+    const playerId = state.players[state.currentPlayerIndex]!.id;
+    const legal = canonicalizeRlPlans(enumerateLegalActionPlans(state, playerId, { kind: 'turn' }).plans);
+    const targetIndex = legal.length - 1;
+    const provider = stubProvider('value-provider', async request => ({
+      kind: 'values',
+      values: request.candidates.map((_, index) => (index === targetIndex ? 1 : 0)),
+    }));
+    vi.spyOn(aiProviderRegistry, 'get').mockResolvedValue(provider);
+
+    const decision = await chooseBotActionWithAi(state, playerId);
+    expect(rlPlanKey(decision.actions)).toBe(rlPlanKey(legal[targetIndex]!));
+  });
+
+  it('远程 provider 抛错时只警告一次并回退到公平规则策略', async () => {
+    const state = twoPlayerState(undefined, 'failing-provider');
+    const playerId = state.players[state.currentPlayerIndex]!.id;
+    const legalKeys = new Set(
+      canonicalizeRlPlans(enumerateLegalActionPlans(state, playerId, { kind: 'turn' }).plans).map(rlPlanKey),
+    );
+    const provider = stubProvider('failing-provider', async () => {
+      throw new Error('ai sidecar 503');
+    });
+    vi.spyOn(aiProviderRegistry, 'get').mockResolvedValue(provider);
+    const warning = vi.spyOn(process, 'emitWarning').mockImplementation(() => {});
+
+    const first = await chooseBotActionWithAi(state, playerId);
+    const second = await chooseBotActionWithAi(state, playerId);
+    expect(legalKeys.has(rlPlanKey(first.actions))).toBe(true);
+    expect(legalKeys.has(rlPlanKey(second.actions))).toBe(true);
+    expect(warning).toHaveBeenCalledTimes(1);
+  });
+
   it('does not start another provider decision while a timed-out run is still active', async () => {
     vi.useFakeTimers();
-    const state = initializeGame(
-      Array.from({ length: 2 }, (_, index) => ({
-        id: `single-flight-p${index}`,
-        name: `Bot ${index}`,
-        isBot: true,
-        botConfig: {
-          difficulty: 'rl' as const,
-          personality: 'strategic' as const,
-          aiProviderId: 'single-flight-test',
-        },
-      })),
-    );
+    const state = twoPlayerState(undefined, 'single-flight-test');
     const playerId = state.players[state.currentPlayerIndex]!.id;
     let finishFirstDecision: (() => void) | undefined;
     const firstDecision = new Promise<void>(resolve => {
@@ -154,27 +166,14 @@ describe('server production ONNX RL runtime', () => {
       markFirstDecisionStarted = resolve;
     });
     let calls = 0;
-    const provider: AiProvider = {
-      metadata: {
-        id: 'single-flight-test',
-        displayName: 'Single Flight Test',
-        version: '1.0.0',
-        source: 'community',
-        usesOnnx: true,
-        dataAccess: ['candidate-features'],
-        fairness: 'fair',
-        capabilities: { minPlayers: 2, maxPlayers: 10, supportedHouseRules: 'all' },
-      },
-      async decide(request) {
-        calls += 1;
-        if (calls === 1) {
-          markFirstDecisionStarted?.();
-          await firstDecision;
-        }
-        return { kind: 'candidate', candidateId: request.candidates[0]!.id };
-      },
-      async dispose() {},
-    };
+    const provider = stubProvider('single-flight-test', async request => {
+      calls += 1;
+      if (calls === 1) {
+        markFirstDecisionStarted?.();
+        await firstDecision;
+      }
+      return { kind: 'candidate', candidateId: request.candidates[0]!.id };
+    });
     const getProvider = vi.spyOn(aiProviderRegistry, 'get').mockResolvedValue(provider);
     const first = chooseBotActionWithAi(state, playerId);
     try {

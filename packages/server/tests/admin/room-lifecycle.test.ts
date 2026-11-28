@@ -26,6 +26,7 @@ async function createHarness(roomCode?: string) {
       targetScore: 500,
       houseRules: DEFAULT_HOUSE_RULES,
       allowSpectators: true,
+      gameMode: 'classic' as const,
       spectatorMode: 'hidden',
     });
   }
