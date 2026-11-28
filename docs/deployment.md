@@ -1,6 +1,6 @@
 # UNO Online — 部署与镜像
 
-server/caddy 镜像、MCP npm 包与 GitHub Release 由版本 Tag 自动发布。当前生产环境由 Komodo 管理：状态兼容
+server/ai-sidecar/caddy 镜像、MCP npm 包与 GitHub Release 由版本 Tag 自动发布。当前生产环境由 Komodo 管理：状态兼容
 版本会自动更新当前选择的 `latest` 或 `beta` 通道；破坏性版本仍须先人工完成兼容性判断和维护窗口安排。
 工作流与一次性仓库配置见 [CI 与自动发版](ci-release.md)。
 
@@ -95,6 +95,8 @@ Komodo 的 `Global Auto Update` 每天 03:00（`Asia/Shanghai`）运行。UNO St
 - Pre Pull Images；
 - Full Stack Auto Update、Destroy Before Deploy 关闭；
 - 自动更新检查忽略 `redis`、`mumble` 和 `mumble-gateway`，只有 `server` 与 `caddy` 跟随当前通道。
+- `ai-sidecar` 是 profile `ai` 的可选服务，默认不会出现在 Stack 里；某个环境启用了它之后，是否让它跟随
+  自动更新由该环境自行决定（跟随 = 与 server 同通道，不跟随 = 加入忽略列表）。
 
 Global Auto Update 根据 Compose 中明确的镜像 Tag 拉取并比较镜像摘要；发现新镜像后只重建发生变化的
 server/caddy。它不会在 `latest` 与 `beta` 之间自动切换，只会更新当前 Stack File Paths 选择的通道。
@@ -151,24 +153,106 @@ docker compose --env-file .env.secrets up -d --no-deps --wait caddy
 - `WEBAUTHN_RP_ID`：可选；WebAuthn 依赖方 ID，默认从请求 hostname 推断。支持逗号分隔多值。
 - `WEBAUTHN_ORIGIN`：可选；WebAuthn 允许的 origin，默认从请求推断。支持逗号分隔多值。
 - `MUMBLE_*` / `MUMBLE_ICE_*`：语音服务和房间语音频道管理配置。
-- `UNO_AI_SIDECAR_URL` / `UNO_AI_SIDECAR_TOKEN`：可选；指向 AI 推理 sidecar。未配置时游戏服照常运行，AI 菜单为空、RL Bot 退回规则机器人。
+- `UNO_AI_SIDECAR_URL` / `UNO_AI_SIDECAR_TOKEN`：可选；指向 AI 推理 sidecar，compose 里默认
+  `http://ai-sidecar:3010` 与空令牌。未部署 sidecar 时游戏服照常运行，AI 菜单为空、RL Bot 退回规则机器人。
 - `UNO_AI_SIDECAR_PORT`：仅在 sidecar 容器内生效，默认 `3010`。
+- `UNO_AI_PLUGINS_HOST_DIR` / `UNO_AI_PLUGIN_STATE_HOST_DIR`：ai-sidecar 的宿主机卷目录，默认分别是
+  `./data/ai-plugins` 与 `./data/ai-plugin-state`。
 
 完整变量列表以仓库根目录的 `.env.example` 为准。
 
 ### AI 推理 sidecar（可选）
 
-AI 推理已外置到独立进程/容器 `packages/ai-sidecar`（`onnxruntime-node` 与 `esbuild` 只在该容器内）。它是**可选部署**：
+AI 推理已外置到独立进程/容器 `packages/ai-sidecar`（`onnxruntime-node`、`esbuild` 与 ONNX 模型只在该容器内）。
+它是**可选部署**，部署形态如下：
 
-- 游戏服对 sidecar **没有硬依赖**。不部署、sidecar 启动失败或运行中崩溃时，游戏服正常启动、正常对局，RL 难度的机器人自动退回公平规则机器人，客户端 AI 菜单显示「暂无可用的 AI 引擎」。
-- 因此 **不要** 给 `server` 增加 `depends_on: ai-sidecar`，也不要让 server 的健康检查依赖 sidecar；`server` 的启动顺序不能被 AI 阻塞。
-- 需要 AI 功能时，两个容器必须配置完全相同的 `UNO_AI_SIDECAR_TOKEN`，并把 `UNO_AI_SIDECAR_URL` 指向 sidecar，例如 `http://ai-sidecar:3010`。sidecar 未配置令牌时会拒绝启动。
-- sidecar 只需内网访问，不要把它映射到公网端口；它监听的 `3010` 只给游戏服使用，健康检查用 `GET /healthz`（不需要令牌）。
-- 卷：社区插件目录以只读方式挂载到 `/ai/plugins`（宿主机默认 `./data/ai-plugins`），启停状态目录挂载到 `/ai/state`（宿主机默认 `./data/ai-plugin-state`）。删掉这两个卷只会丢失插件与启停状态，不影响游戏数据。
-- sidecar 必须接收 `SIGTERM`：它先释放 ONNX 会话再关闭 HTTP 监听。Compose 的默认 30 秒停机宽限足够，不要 `SIGKILL`。
-- 内存提示：使用 RL 机器人时内存总量不会因为拆分而减少，只是从 game server 转移到 sidecar；收益是隔离性，以及「不部署就完全不加载 ORT/esbuild」。建议给 sidecar 设置 `deploy.resources.limits.memory`。
+- **镜像**：`djkcyl/uno-online-ai-sidecar`，由 `Dockerfile` 的 `ai-sidecar` target 构建，与 `server` 共用同一份
+  Dockerfile 和前面的依赖层。本地构建：
 
-`Dockerfile` 目前只有 `server` 与 `caddy` 两个 target，`docker-compose.yml` 也还没有 ai-sidecar service；新增镜像 target、compose 服务与健康检查属于后续 Docker 阶段的工作。
+  ```bash
+  docker build --target ai-sidecar -t djkcyl/uno-online-ai-sidecar:latest .
+  ```
+
+- **默认不启动**：`docker-compose.yml` 里的 `ai-sidecar` service 带 `profiles: [ai]`，普通
+  `docker compose up -d` 不会拉起它。需要 AI 功能时显式启用 profile：
+
+  ```bash
+  docker compose --profile ai pull ai-sidecar
+  docker compose --profile ai up -d --no-deps --wait ai-sidecar
+  docker compose --profile ai up -d          # 连同一整套服务一起启动
+  ```
+
+- **必需环境变量**（已写在 `docker-compose.yml` 的 `ai-sidecar` service 内，运维一般不需要另配）：
+
+  | 变量                          | 说明                                                                                                                        |
+  | ----------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+  | `UNO_AI_SIDECAR_TOKEN`        | 必需，且必须与 server 使用**完全相同**的值。未设置时 sidecar 打印「未配置 UNO_AI_SIDECAR_TOKEN，拒绝启动」并以退出码 1 退出 |
+  | `UNO_AI_SIDECAR_PORT`         | 容器内监听端口，固定 `3010`                                                                                                 |
+  | `UNO_AI_PLUGINS_DIR`          | 社区插件目录，固定 `/ai/plugins`                                                                                            |
+  | `UNO_AI_PLUGIN_SETTINGS_FILE` | 插件启停状态文件，固定 `/ai/state/settings.json`                                                                            |
+  | `UNO_RL_ONNX_EP`              | ONNX 执行后端，默认 `cpu`；只接受 `cpu` / `cuda` / `dml`，不可用时直接报错，不隐式回落 CPU                                  |
+  | `NODE_OPTIONS`                | `--max-old-space-size=512`                                                                                                  |
+
+  compose 里 `UNO_AI_SIDECAR_TOKEN` 用的是空默认 `${UNO_AI_SIDECAR_TOKEN:-}` 而不是 compose 的必填语法
+  `${VAR:?}`：Compose 在应用 profile **之前**就会对整个文件做变量插值，必填语法会让「没部署 ai-sidecar」
+  的默认 `docker compose up` 也直接失败，等于把可选服务变成全局硬依赖。真正生效的闸门是 sidecar 进程自己
+  的启动检查——启用 profile 但没配令牌时它会立刻退出，而不是带病运行。
+
+- **卷**：社区插件目录以只读方式挂载到 `/ai/plugins`（宿主机默认 `./data/ai-plugins`，可用
+  `UNO_AI_PLUGINS_HOST_DIR` 覆盖）；插件启停状态目录挂载到 `/ai/state`（宿主机默认
+  `./data/ai-plugin-state`，可用 `UNO_AI_PLUGIN_STATE_HOST_DIR` 覆盖，**必须可写**）。
+  删掉这两个卷只会丢失插件与启停状态，不影响游戏数据。
+
+- **健康检查**：容器内执行 `fetch('http://127.0.0.1:3010/healthz')`，`start_period` 放宽到 30 秒——
+  启动时要真正加载 ONNX 会话，比 game server 慢。`/healthz` 不需要令牌，可直接用
+  `curl http://<容器地址>:3010/healthz` 排查。
+
+- **网络与停机**：不发布任何宿主机端口，只有 server 通过 `http://ai-sidecar:3010` 访问，不要把它暴露到公网。
+  `stop_grace_period: 30s`；sidecar 收到 `SIGTERM` 后先释放 ONNX 会话再关闭 HTTP 监听，不要 `SIGKILL`。
+
+- **通道**：`docker-compose.beta.yml` 同步把 `ai-sidecar` 覆盖为 `beta`，避免出现「游戏服是 Beta、
+  sidecar 是正式版」的协议错配。
+
+**未部署时的行为**：客户端 AI 菜单显示「暂无可用的 AI 引擎」，RL 难度的机器人自动退回公平规则机器人，
+其余游戏功能完全正常。原因是 `packages/server/src/ai/remote-registry.ts` 只在后台探测 sidecar：URL 未配置、
+容器不存在或运行中崩溃时 `get()` 一律返回 `null`，最多发一条告警，不会让游戏服启动失败或拒绝服务。
+
+因此 **不要** 给 `server` 增加 `depends_on: ai-sidecar`，也不要让 server 的健康检查依赖 sidecar；
+`server` 的启动顺序不能被 AI 阻塞。
+
+#### 内存 limit
+
+`docker-compose.yml` 给每个服务设置了 `deploy.resources.limits.memory`（Compose v2 在非 Swarm 下同样生效）：
+
+| 服务             | limit | 依据                                                    |
+| ---------------- | ----- | ------------------------------------------------------- |
+| `redis`          | 128m  | 运行时状态只是房间/对局 JSON 快照，规模有限             |
+| `server`         | 512m  | 单个 game server，收到 `SIGTERM` 后还要完成 drain/flush |
+| `caddy`          | 128m  | 静态资源与反向代理                                      |
+| `ai-sidecar`     | 512m  | 常驻 ONNX 会话与社区插件转译缓存                        |
+| `mumble`         | 256m  | 语音服务端                                              |
+| `mumble-gateway` | 256m  | WebSocket 网关                                          |
+
+`server` 与 `ai-sidecar` 另设 `NODE_OPTIONS=--max-old-space-size=512`。注意它只是 V8 老生代上限，ONNX Runtime
+的原生内存不计入其中，容器 limit 才是硬天花板。使用 RL 机器人时内存总量不会因为拆分而减少，只是从 game
+server 转移到 sidecar，收益是隔离性与「不部署就完全不加载 ORT/esbuild」；如果 sidecar 出现 OOMKilled，优先
+上调它的 limit，而不是动 server。
+
+### Flip 破坏性发布操作步骤
+
+Flip 同时是运行时结构破坏性与 Socket 协议破坏性的发布；`RUNTIME_STATE_GENERATION = 2` 与
+`PROTOCOL_VERSION = 3` 已经在代码里，**不需要**运维再手工修改任何值。上线按以下顺序执行：
+
+1. **关闭自动更新**：在 Komodo 中关闭 UNO Stack 的 Auto Update，避免稍后推送的 Tag 被自动部署。
+2. **排空房间**：停止创建新房间，等待活跃对局结束或终止它们，确认没有玩家在对局中。
+3. **推送并等待制品**：Tag 会触发 GitHub Release 与 CNB 流水线，两者都只构建与推送镜像，**不会连接生产**。
+   等镜像与 Release 全部成功后再进入下一步。
+4. **部署**：确认旧 server 已完全退出（单实例架构，不允许新旧 server 重叠运行），再拉取并启动
+   `server` 与 `caddy`；部署了 AI 的 Stack 同时更新 `ai-sidecar`。新 server 启动时会自动清空
+   `uno:runtime:` 下的旧状态，不需要也不允许手工 `FLUSHDB` 或删除 Redis 目录。旧客户端会握手失败并提示
+   刷新，这是预期行为。
+5. **验证**：`/api/health`、`/api/server/info`（版本号与 `voiceEnabled`）、浏览器登录与重连，再开一局 Flip 对局。
+6. **恢复自动更新**：确认无异常后再打开 Stack Auto Update。
 
 ## 运行时状态发布策略
 
@@ -193,6 +277,7 @@ Compose 为 server 预留 30 秒停机宽限。发布工具必须发送 `SIGTERM
 
 ```bash
 docker build --target server -t djkcyl/uno-online-server:latest .
+docker build --target ai-sidecar -t djkcyl/uno-online-ai-sidecar:latest .
 docker build --target caddy -t djkcyl/uno-online-caddy:latest .
 ```
 
@@ -200,6 +285,7 @@ docker build --target caddy -t djkcyl/uno-online-caddy:latest .
 
 ```bash
 docker build --no-cache --target server -t djkcyl/uno-online-server:latest .
+docker build --no-cache --target ai-sidecar -t djkcyl/uno-online-ai-sidecar:latest .
 docker build --no-cache --target caddy -t djkcyl/uno-online-caddy:latest .
 ```
 
@@ -207,8 +293,15 @@ docker build --no-cache --target caddy -t djkcyl/uno-online-caddy:latest .
 
 ```bash
 docker push djkcyl/uno-online-server:latest
+docker push djkcyl/uno-online-ai-sidecar:latest
 docker push djkcyl/uno-online-caddy:latest
 ```
+
+`server` 镜像就是实施方案里的 `server-lite`：ORT 与 esbuild 已全部迁到 `ai-sidecar`，game server 进程内
+没有 ONNX/esbuild 代码，所以不再需要 `server-lite` / `server` 双镜像矩阵，也不存在装 ONNX 的 server 变体。
+`Dockerfile` 的五个构建阶段（`deps`、`build-client`、`build-admin`、`build-server`、`build-sidecar`）
+里，前四个被 `server` / `caddy` 共用，`build-sidecar` 只服务 `ai-sidecar`，因此同一次构建里三者的
+依赖层是共享的。
 
 ## 静态资源说明（卡面主题）
 

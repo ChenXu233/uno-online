@@ -1,0 +1,149 @@
+# ============================================================================
+# UNO Online —— CNB（cnb.cool）国内镜像流水线
+# ============================================================================
+#
+# 职责边界（先读这段再改文件）：
+#
+#   1. 本流水线只做两件事：构建镜像、推送到 CNB 自带 Docker 制品库
+#      docker.cnb.cool/<CNB_REPO_SLUG_LOWERCASE>/<镜像名>。
+#   2. 它没有任何部署步骤：不 SSH、不调 Komodo、不跑 docker compose。
+#      生产上线仍然由生产 Komodo 手动 Check/Deploy 或计划任务决定。
+#      因此 Flip 这类破坏性变更（PROTOCOL_VERSION / RUNTIME_STATE_GENERATION 递增）
+#      不会因为合并到 main 或推送 Tag 就自动上线：镜像只是「就绪」，
+#      什么时候切、要不要排空房间，由运维在维护窗口里手动决定。
+#   3. 与 GitHub Actions 的分工：GitHub 负责校验、测试与 Docker Hub 制品；
+#      CNB 负责国内镜像构建，不依赖 Docker Hub 代理。两边都不直接部署生产。
+#
+# 零密钥配置：声明 services: [docker] 后，CNB 会注入 dind 并自动 docker login 到
+# 制品库镜像源，因此下面不需要任何 docker 账号 / access token。
+# 文件里出现的 ${CNB_*} 全部是 CNB 内置只读环境变量，由平台注入。
+#
+# 一个已知的运行时前提：Dockerfile 的基础镜像（node:22-slim / caddy:2-alpine / redis 等）
+# 仍然来自 Docker Hub，本文件只解决「推送」侧不依赖 Docker Hub 代理。如果 CNB 构建节点的
+# dind 没有配置 Hub 加速，拉 base 镜像会失败；此时在 CNB 侧给 Docker 配 registry mirror，
+# 或把 Dockerfile 的 FROM 换成制品库镜像即可，不需要改本文件。
+#
+# 语法来源（官方文档，2026-11 核对）：
+#   - 语法手册        https://docs.cnb.cool/zh/build/grammar.md
+#   - 配置文件说明    https://docs.cnb.cool/zh/build/configuration.md
+#   - 触发规则        https://docs.cnb.cool/zh/build/trigger-rule.md
+#   - 内置环境变量    https://docs.cnb.cool/zh/build/build-in-env.md
+#   - Docker 制品库   https://docs.cnb.cool/zh/artifact/docker.md
+# ============================================================================
+
+# ----------------------------------------------------------------------------
+# main 分支 push：只构建并推送，用于确认镜像还能构建。
+# 只打 main 与 sha-<提交> 两个 Tag，刻意不碰 latest / beta —— 分支推送不应该
+# 移动任何「生产会跟随」的通道。
+# ----------------------------------------------------------------------------
+main:
+  push:
+    # 两条 pipeline 并发且互相独立：语音网关构建失败不会连累应用镜像。
+    - name: app-images
+      runner:
+        cpus: 4
+      services:
+        - docker
+      env:
+        # CNB_DOCKER_REGISTRY 即 docker.cnb.cool，由平台注入。
+        IMAGE_PREFIX: ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}
+      stages:
+        - name: build-and-push
+          script: |
+            set -eu
+            sha_tag="sha-$CNB_COMMIT_SHORT"
+            for target in server ai-sidecar caddy; do
+              image="$IMAGE_PREFIX/$target"
+              docker build \
+                --target "$target" \
+                -f Dockerfile \
+                --label "org.opencontainers.image.revision=$CNB_COMMIT" \
+                -t "$image:main" \
+                -t "$image:$sha_tag" \
+                .
+              docker push "$image:main"
+              docker push "$image:$sha_tag"
+            done
+
+    # mumble-gateway 用独立的 mumble.Dockerfile，上游 release.yml 从未构建过它，
+    # 但 docker-compose.yml 引用了该镜像，所以这里补上。
+    - name: mumble-gateway-image
+      services:
+        - docker
+      env:
+        IMAGE_PREFIX: ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}
+      stages:
+        - name: build-and-push
+          script: |
+            set -eu
+            sha_tag="sha-$CNB_COMMIT_SHORT"
+            image="$IMAGE_PREFIX/mumble-gateway"
+            docker build \
+              -f mumble.Dockerfile \
+              --label "org.opencontainers.image.revision=$CNB_COMMIT" \
+              -t "$image:main" \
+              -t "$image:$sha_tag" \
+              .
+            docker push "$image:main"
+            docker push "$image:$sha_tag"
+
+# ----------------------------------------------------------------------------
+# 版本 Tag push：打精确版本 Tag，并按预发布与否更新 latest / beta 通道。
+# 只匹配 v* —— 其它 Tag 推送不会构建镜像，避免产生无用制品。
+# Tag 事件下 CNB_BRANCH 的取值就是 Tag 名。
+# ----------------------------------------------------------------------------
+'v*':
+  tag_push:
+    - name: app-images
+      runner:
+        cpus: 4
+      services:
+        - docker
+      env:
+        IMAGE_PREFIX: ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}
+      stages:
+        - name: build-and-push
+          script: |
+            set -eu
+            tag="$CNB_BRANCH"
+            # v1.2.0-beta.0 这类预发布只动 beta；v1.2.0 正式版同时动 latest。
+            case "$tag" in
+              *-*) channel=beta ;;
+              *)   channel=latest ;;
+            esac
+            for target in server ai-sidecar caddy; do
+              image="$IMAGE_PREFIX/$target"
+              docker build \
+                --target "$target" \
+                -f Dockerfile \
+                --label "org.opencontainers.image.revision=$CNB_COMMIT" \
+                -t "$image:$tag" \
+                -t "$image:$channel" \
+                .
+              docker push "$image:$tag"
+              docker push "$image:$channel"
+            done
+
+    - name: mumble-gateway-image
+      services:
+        - docker
+      env:
+        IMAGE_PREFIX: ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}
+      stages:
+        - name: build-and-push
+          script: |
+            set -eu
+            tag="$CNB_BRANCH"
+            case "$tag" in
+              *-*) channel=beta ;;
+              *)   channel=latest ;;
+            esac
+            image="$IMAGE_PREFIX/mumble-gateway"
+            docker build \
+              -f mumble.Dockerfile \
+              --label "org.opencontainers.image.revision=$CNB_COMMIT" \
+              -t "$image:$tag" \
+              -t "$image:$channel" \
+              .
+            docker push "$image:$tag"
+            docker push "$image:$channel"

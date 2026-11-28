@@ -202,15 +202,19 @@ pnpm --dir packages/mcp exec npm pack --dry-run
 
 ## Docker 与部署
 
-`.github/workflows/ci.yml` 会在 PR 与 main push 上执行完整验证和两个 Docker target 构建。
+`.github/workflows/ci.yml` 会在 PR 与 main push 上执行完整验证，并构建 `server` 与 `caddy` 两个 Docker target
+（`ai-sidecar` 与 `mumble-gateway` 的镜像构建目前由 CNB 流水线覆盖，GitHub 侧尚未加入这两个 target）。
 `.github/workflows/release.yml` 通常由合法 SemVer Tag push 触发；已有 Tag 的发布故障也可从 `main` 通过
 `workflow_dispatch` 指定原 Tag 恢复。两种入口都只检出现有 Tag，并执行相同的 Tag/main/版本校验。
 GitHub Actions 不会 SSH 或直接重启生产服务器。生产 Komodo 会按计划轮询当前镜像通道并更新兼容版本；
 破坏性发布仍是显式运维步骤。
 
-`Dockerfile` 有两个发布目标：
+`Dockerfile` 有三个发布目标：
 
-- `server` — Node.js 后端
+- `server` — Node.js 后端。`onnxruntime-node` 与 `esbuild` 已随 AI 推理整体迁到 ai-sidecar，
+  game server 进程内没有 ONNX/esbuild 代码，因此它就是实施方案里的 `server-lite`：
+  不再需要 `server-lite` / `server` 双镜像矩阵，也不提供装 ONNX 的 server 变体
+- `ai-sidecar` — 独立的 AI 推理进程；`onnxruntime-node`、`esbuild` 和 ONNX 模型只在这个镜像里（可选部署）
 - `caddy` — client + admin 静态资源与反向代理
 
 语音网关使用独立的 `mumble.Dockerfile`，仅在明确更新网关镜像时单独构建。
@@ -218,9 +222,18 @@ GitHub Actions 不会 SSH 或直接重启生产服务器。生产 Komodo 会按�
 
 ```bash
 docker build --target server -t djkcyl/uno-online-server:latest .
+docker build --target ai-sidecar -t djkcyl/uno-online-ai-sidecar:latest .
 docker build --target caddy -t djkcyl/uno-online-caddy:latest .
 docker build -f mumble.Dockerfile -t djkcyl/uno-online-mumble-gateway:latest .
 ```
+
+`ai-sidecar` 在 Compose 中是可选服务，由 profile `ai` 保护：默认 `docker compose up -d` 不启动它，
+需要 AI 功能时才执行 `docker compose --profile ai up -d`。未部署时游戏服照常运行（客户端 AI 菜单为空、
+RL 机器人退回公平规则机器人），部署形态与变量见[部署文档](docs/deployment.md)。
+
+国内镜像流水线是仓库根目录的 `.cnb.yml`：构建并推送到 CNB（cnb.cool）自带制品库 `docker.cnb.cool`，
+不依赖 Docker Hub 代理，凭据由流水线自动注入（零密钥配置）。它只负责构建与推送，不部署生产；
+与 GitHub Actions 的分工见[CI 与自动发版](docs/ci-release.md)。
 
 ### 生产约束
 
@@ -230,9 +243,17 @@ docker build -f mumble.Dockerfile -t djkcyl/uno-online-mumble-gateway:latest .
 - 发布期间保持 `JWT_SECRET` 不变，否则现有浏览器身份全部失效
 - server 必须接收 `SIGTERM` 并在 Compose 的 30 秒宽限内完成 drain/flush；不要直接 `SIGKILL`
 - 只运行一个 game server；不要用新旧 server 重叠的滚动发布
-- `docker-compose.yml` 使用明确的 `latest`，`docker-compose.beta.yml` 同时把 server/caddy 覆盖为 `beta`；
-  不要把镜像 Tag 改回环境变量插值，Komodo 无法据此可靠判断镜像更新
-- `server` 与 `caddy` 都有容器健康检查；部署工具应等待健康状态后再报告成功
+- `docker-compose.yml` 使用明确的 `latest`，`docker-compose.beta.yml` 同时把 server/ai-sidecar/caddy
+  覆盖为 `beta`；不要把镜像 Tag 改回环境变量插值，Komodo 无法据此可靠判断镜像更新
+- `server`、`caddy` 与 `ai-sidecar` 都有容器健康检查；部署工具应等待健康状态后再报告成功
+- `ai-sidecar` 不发布任何宿主机端口，只由 server 通过 `http://ai-sidecar:3010` 访问；它是可选服务，受
+  profile `ai` 保护。**不要**给 server 加 `depends_on: ai-sidecar`，也不要让 server 的健康检查依赖它
+- `ai-sidecar` 与 server 必须使用同一个 `UNO_AI_SIDECAR_TOKEN`。compose 用空默认而不是 `${VAR:?}`，
+  因为 Compose 在应用 profile 之前就会对整个文件做变量插值，必填语法会让「没部署 ai-sidecar」的默认
+  `docker compose up` 也直接报错；真正生效的闸门是 sidecar 进程自己拒绝无令牌启动
+- 所有服务都设 `deploy.resources.limits.memory`（redis 128m / server 512m / caddy 128m /
+  ai-sidecar 512m / mumble 256m / mumble-gateway 256m），两个 node 服务另设
+  `NODE_OPTIONS=--max-old-space-size=512`。改这些值前先看[部署文档](docs/deployment.md)的内存说明
 
 ### 生产 Komodo
 

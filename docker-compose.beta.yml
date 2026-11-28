@@ -1,6 +1,12 @@
+# Beta 通道覆盖文件：只改镜像 Tag，其余配置全部继承 docker-compose.yml。
+# 通道语义与 server / caddy 一致：Beta Tag 发版时只更新各镜像的 beta Tag，不更新 latest。
+# ai-sidecar 跟随同一通道，避免出现「游戏服是 Beta、sidecar 是正式版」的协议错配。
 services:
   server:
     image: djkcyl/uno-online-server:beta
+
+  ai-sidecar:
+    image: djkcyl/uno-online-ai-sidecar:beta
 
   caddy:
     image: djkcyl/uno-online-caddy:beta
