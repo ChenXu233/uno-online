@@ -216,3 +216,67 @@ describe('机器人能处理所有 Flip 卡型', () => {
     });
   }
 });
+
+describe('§8.4 翻面启发式', () => {
+  const flipCard = card('f', { type: 'flip', color: 'red' }, { type: 'number', color: 'pink', value: 8 });
+
+  function flipTiming(hand: Card[], opponentHand: Card[], tier: 'none' | 'color' | 'full' = 'none'): number {
+    const bot = player('bot', hand, hardBot);
+    const state = flipState([bot, player('p2', opponentHand)]);
+    const params = {
+      ...DIFFICULTY_PARAMS.hard,
+      infoAccess: { ...DIFFICULTY_PARAMS.hard.infoAccess, flipBackReading: tier },
+    };
+    const scores = evaluateCards(hand, [flipCard], state, 'bot', params, PERSONALITY_WEIGHTS.strategic);
+    return scores[0]!.factors.specialTiming;
+  }
+
+  function filler(count: number): Card[] {
+    return Array.from({ length: count }, (_, i) => makeCard('number', 'red', { value: 5, id: `filler_${i}` }));
+  }
+
+  function plainOpponent(count: number): Card[] {
+    return Array.from({ length: count }, (_, i) => makeCard('number', 'blue', { value: (i % 9) + 1, id: `opp_${i}` }));
+  }
+
+  function opponentWithBacks(backs: CardBack[]): Card[] {
+    return backs.map((back, i) =>
+      card(
+        `opp_${i}`,
+        { type: 'number', color: 'blue', value: (i % 9) + 1 } as Partial<Card> & { type: Card['type'] },
+        back,
+      ),
+    );
+  }
+
+  it('自己手牌越多，越不愿意翻到暗面', () => {
+    const few = flipTiming([flipCard, ...filler(2)], plainOpponent(6));
+    const many = flipTiming([flipCard, ...filler(8)], plainOpponent(6));
+    expect(few).toBeGreaterThan(many);
+  });
+
+  it('下家逼近 UNO 时更愿意翻到暗面', () => {
+    const nearUno = flipTiming([flipCard, ...filler(2)], plainOpponent(2));
+    const far = flipTiming([flipCard, ...filler(2)], plainOpponent(6));
+    expect(nearUno).toBeGreaterThan(far);
+  });
+
+  it('color 档只看背面颜色，full 档才连卡型一起看', () => {
+    const hand = [flipCard, ...filler(2)];
+    const dangerousBacks: CardBack[] = Array.from({ length: 6 }, () => ({ type: 'draw_five', color: 'purple' }));
+    const harmlessBacks: CardBack[] = Array.from({ length: 6 }, () => ({
+      type: 'number',
+      color: 'purple',
+      value: 4,
+    }));
+
+    // 两种背面颜色完全相同 → color 档评分一致
+    expect(flipTiming(hand, opponentWithBacks(dangerousBacks), 'color')).toBe(
+      flipTiming(hand, opponentWithBacks(harmlessBacks), 'color'),
+    );
+    // full 档能分辨卡型 → 对手背面全是重罚牌时更不愿意翻面
+    expect(flipTiming(hand, opponentWithBacks(dangerousBacks), 'full')).toBeLessThan(
+      flipTiming(hand, opponentWithBacks(harmlessBacks), 'full'),
+    );
+  });
+});

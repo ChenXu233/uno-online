@@ -1,10 +1,12 @@
-import type { Card, Color } from '../../types/card.js';
-import type { GameState, Player } from '../../types/game.js';
+import type { Card, CardBack, Color } from '../../types/card.js';
+import type { FlipSide, GameState, Player } from '../../types/game.js';
 import type { DifficultyParams } from './difficulty-params.js';
 import type { PersonalityWeights } from './personality-weights.js';
-import { isColoredCard, isWildCard } from '../../types/card.js';
+import { emptyColorCounts, isColoredCard, isWildCard, stripCardBack } from '../../types/card.js';
 import { getPlayableCards, isValidWildDrawFour } from '../validation.js';
 import { getNextPlayerIndex, getNextAliveIndex, reverseDirection } from '../turn.js';
+import { FLIP_CARD_PAIRS } from '../../constants/flip-deck.js';
+import { getCardScore } from '../../constants/scoring.js';
 
 interface EvalContext {
   botIndex: number;
@@ -111,9 +113,142 @@ function scoreActionValue(card: Card): number {
       return 4;
     case 'number':
       return 1;
+    // UNO Flip 新卡型：按罚则强度排序（设计文档 §8.1）。
+    // Flip 卡本身只给中性底分——它值不值得打由 scoreFlipDesirability 判断。
+    case 'wild_draw_color':
+      return 12;
+    case 'draw_five':
+      return 10;
+    case 'wild_draw_two':
+      return 9;
+    case 'skip_everyone':
+      return 8;
+    case 'flip':
+      return 5;
+    case 'draw_one':
+      return 4;
     default:
       return 0;
   }
+}
+
+/** 翻面后对手手里的「重磅牌」门槛：actionValue 达到这里就算重罚牌。 */
+const HEAVY_BACK_ACTION_VALUE = 8;
+
+/** Flip 计分表下这一面的分值——分值越高，手牌越重，被结算时损失越大。 */
+function faceScoreOf(face: Card): number {
+  return getCardScore(face, 'flip');
+}
+
+/** 把一张牌的背面（未激活的那一面）当作独立卡牌来估值。 */
+function cardFromBack(back: CardBack): Card {
+  return { id: '', ...back } as Card;
+}
+
+function matchesFace(face: CardBack, card: Card): boolean {
+  if (face.type !== card.type || face.color !== card.color) return false;
+  if (card.type === 'number') return face.value === card.value;
+  return true;
+}
+
+/**
+ * 公开配对表里与该牌**当前活动面**成对的另一面候选。
+ *
+ * 只查公开常量表，从不读 `card.back`——这正是 §8.3 允许的推理方式。
+ */
+function counterpartFaces(card: Card): CardBack[] {
+  const faces: CardBack[] = [];
+  for (const [left, right] of FLIP_CARD_PAIRS) {
+    if (matchesFace(left, card)) faces.push(right);
+    else if (matchesFace(right, card)) faces.push(left);
+  }
+  return faces;
+}
+
+/**
+ * 自己手牌在某一面的「均分」（Flip 计分表，越低越轻）。
+ *
+ * ⚠️ 公平性红线：只读**当前活动面**和公开配对表，绝不读自己手牌的 `back`。
+ * 人类玩家同样只能看到自己的正面，也只能靠公开配对表推测翻面后会拿到什么，
+ * 所以这里的信息集与人类完全对等（守卫测试见 tests/bot/flip-bot.test.ts）。
+ */
+function ownHandAverage(hand: readonly Card[], side: FlipSide, currentSide: FlipSide): number {
+  if (hand.length === 0) return 0;
+  let total = 0;
+  for (const raw of hand) {
+    // 主动裁剪背面，保证下游任何代码都不可能读到它。
+    const card = stripCardBack(raw);
+    if (side === currentSide) {
+      total += faceScoreOf(card);
+      continue;
+    }
+    const candidates = counterpartFaces(card);
+    total +=
+      candidates.length > 0
+        ? candidates.reduce((sum, face) => sum + faceScoreOf(cardFromBack(face)), 0) / candidates.length
+        : faceScoreOf(card);
+  }
+  return total / hand.length;
+}
+
+/**
+ * 对手手牌背面给出的翻面信号（设计文档 §8.3 / §8.4）。
+ *
+ * 对手手牌的背面对其本人隐藏，但对**同桌所有人**可见——这是官方可见性规则，
+ * 人类高手同样据此判断「翻过去会不会把 +5 / Wild Draw Color 送给对手」。
+ * 难度分级见 `DifficultyParams.infoAccess.flipBackReading`。
+ */
+function scoreOpponentFlipBacks(params: DifficultyParams, ctx: EvalContext): number {
+  const tier = params.infoAccess.flipBackReading;
+  if (tier === 'none') return 0;
+
+  const backs = ctx.alivePlayers.flatMap(player =>
+    player.hand.map(card => card.back).filter((back): back is CardBack => back !== undefined),
+  );
+  if (backs.length === 0) return 0;
+
+  if (tier === 'full') {
+    // 翻面后对手拿到手的正是这些背面：重罚牌越多，翻过去越亏
+    const heavy = backs.filter(back => scoreActionValue(cardFromBack(back)) >= HEAVY_BACK_ACTION_VALUE).length;
+    return -heavy * 1.2;
+  }
+
+  // 'color' 档：看不出卡型，只能按背面颜色集中度粗估对手翻面后的可打性
+  const counts = emptyColorCounts();
+  for (const back of backs) {
+    if (back.color) counts[back.color]++;
+  }
+  return -Math.max(...Object.values(counts)) * 0.4;
+}
+
+/**
+ * 打 Flip 卡值不值（设计文档 §8.2 / §8.3 / §8.4）。
+ *
+ * 只用三类合法信息：自己的正面与张数、下家的张数、对手手牌的背面。
+ */
+function scoreFlipDesirability(hand: Card[], state: GameState, params: DifficultyParams, ctx: EvalContext): number {
+  const goingToDark = state.flipSide === 'light';
+  const targetSide: FlipSide = goingToDark ? 'dark' : 'light';
+  let score = 0;
+
+  // §8.4：暗面均分 < 亮面均分（手牌更轻、更容易打完）→ 倾向打 Flip
+  const currentAverage = ownHandAverage(hand, state.flipSide, state.flipSide);
+  const targetAverage = ownHandAverage(hand, targetSide, state.flipSide);
+  score += (currentAverage - targetAverage) * 0.25;
+
+  // §8.4：下家逼近 UNO → 翻到暗面，用更重的罚则压制
+  const nextHandSize = ctx.nextPlayer && !ctx.nextPlayer.eliminated ? ctx.nextPlayer.hand.length : Infinity;
+  if (nextHandSize <= 2) score += goingToDark ? 6 : -3;
+
+  // §8.4：自己手牌多 → 避免翻到暗面（被 +5 / Wild Draw Color 打中损失更大）
+  if (goingToDark) {
+    if (hand.length >= 8) score -= 5;
+    else if (hand.length <= 3) score += 3;
+  } else if (hand.length <= 3) {
+    score -= 2;
+  }
+
+  return score + scoreOpponentFlipBacks(params, ctx);
 }
 
 function scoreHandReduction(
@@ -390,10 +525,16 @@ function scoreSpecialTiming(
   state: GameState,
   botId: string,
   params: DifficultyParams,
+  ctx: EvalContext,
 ): number {
   if (params.specialCardAwareness === 0) return 0;
   const hr = state.settings.houseRules;
   let score = 0;
+
+  // UNO Flip：翻面是一张牌的全局效果，收益/风险全部落在 specialTiming 上
+  if (card.type === 'flip') {
+    score += scoreFlipDesirability(hand, state, params, ctx);
+  }
 
   if (card.type === 'number' && (card as { value: number }).value === 0 && hr.zeroRotateHands) {
     if (params.infoAccess.canSeeOpponentHands) {
@@ -763,7 +904,7 @@ export function evaluateCards(
       actionValue: scoreActionValue(card),
       handReduction: scoreHandReduction(card, hand, state, params, ctx),
       finishSafety: scoreFinishSafety(card, hand, state, params),
-      specialTiming: scoreSpecialTiming(card, hand, state, botId, params),
+      specialTiming: scoreSpecialTiming(card, hand, state, botId, params, ctx),
       teamAwareness: scoreTeamAwareness(card, state, params, ctx),
       targetPressure: scoreTargetPressure(card, state, params, ctx),
       cardConservation: scoreCardConservation(card, hand, playable, params, state),

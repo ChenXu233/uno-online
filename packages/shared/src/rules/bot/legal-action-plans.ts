@@ -1,8 +1,7 @@
-import type { Card, Color } from '../../types/card.js';
+import type { Card } from '../../types/card.js';
 import type { GameAction, GameState } from '../../types/game.js';
+import { colorsForSide } from '../../types/card.js';
 import { applyActionWithHouseRules } from '../house-rules-engine.js';
-
-const COLORS: readonly Color[] = ['red', 'blue', 'green', 'yellow'];
 
 export type AutomatedDecisionContext = { kind: 'turn' } | { kind: 'jumpin'; card: Card };
 
@@ -49,7 +48,8 @@ function cardPlans(state: GameState, playerId: string, card: Card, options: { ju
 
   const inlineOnly =
     jumpIn || (card.type === 'wild_draw_four' && (state.phase === 'challenging' || state.drawStack > 0));
-  return COLORS.flatMap(color => {
+  // UNO Flip：暗面只能选暗面四色——枚举亮面颜色只会得到引擎判非法的计划。
+  return colorsForSide(state.flipSide).flatMap(color => {
     const inline: GameAction[] = [
       {
         type: 'PLAY_CARD',
@@ -105,7 +105,7 @@ export function enumerateLegalActionPlans(
     addLegal(
       output,
       state,
-      COLORS.map(color => [{ type: 'CHOOSE_COLOR', playerId, color }]),
+      colorsForSide(state.flipSide).map(color => [{ type: 'CHOOSE_COLOR' as const, playerId, color }]),
     );
     return { plans: output };
   }

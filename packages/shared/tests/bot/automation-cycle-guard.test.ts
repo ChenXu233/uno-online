@@ -5,6 +5,7 @@ import { AutomationCycleGuard } from '../../src/rules/bot/automation-cycle-guard
 import { enumerateLegalActionPlans } from '../../src/rules/bot/legal-action-plans.js';
 import { applyActionWithHouseRules } from '../../src/rules/house-rules-engine.js';
 import { makeCard, makeState } from '../helpers/test-utils.js';
+import { DARK_COLORS } from '../../src/types/card.js';
 
 function recycledActionCardState() {
   const recycledSkip = makeCard('skip', 'red', { id: 'recycled-skip' });
@@ -156,5 +157,64 @@ describe('AutomationCycleGuard', () => {
 
     const nextRoundState = { ...state, roundNumber: state.roundNumber + 1 };
     expect(guard.shouldAvoidPlan(nextRoundState, plan)).toBe(false);
+  });
+});
+
+describe('enumerateLegalActionPlans 在 Flip 暗面', () => {
+  function darkTable(hand = [makeCard('wild', null, { id: 'w1' })]) {
+    return makeState({
+      flipSide: 'dark',
+      currentColor: 'pink',
+      currentPlayerIndex: 0,
+      discardPile: [makeCard('number', 'pink', { value: 5, id: 'pink-5' })],
+      players: [
+        { id: 'p1', name: 'Alice', hand, score: 0, connected: true, autopilot: true, calledUno: false },
+        {
+          id: 'p2',
+          name: 'Bob',
+          hand: [makeCard('number', 'teal', { value: 2, id: 'teal-2' })],
+          score: 0,
+          connected: true,
+          autopilot: false,
+          calledUno: false,
+        },
+        {
+          id: 'p3',
+          name: 'Carol',
+          hand: [makeCard('number', 'orange', { value: 3, id: 'orange-3' })],
+          score: 0,
+          connected: true,
+          autopilot: false,
+          calledUno: false,
+        },
+      ],
+    });
+  }
+
+  it('万能牌的枚举计划只用暗面四色', () => {
+    const plans = enumerateLegalActionPlans(darkTable(), 'p1').plans;
+    expect(plans.length).toBeGreaterThan(0);
+    for (const plan of plans) {
+      for (const action of plan) {
+        if (action.type === 'CHOOSE_COLOR') expect(DARK_COLORS).toContain(action.color);
+        if (action.type === 'PLAY_CARD' && action.chosenColor) expect(DARK_COLORS).toContain(action.chosenColor);
+      }
+    }
+  });
+
+  it('暗面选色阶段只枚举出暗面四色', () => {
+    const state = {
+      ...darkTable([]),
+      phase: 'choosing_color' as const,
+      currentColor: null,
+      discardPile: [makeCard('wild', null, { id: 'top-wild' })],
+    };
+    const plans = enumerateLegalActionPlans(state, 'p1').plans;
+    expect(plans).toHaveLength(4);
+    for (const plan of plans) {
+      const action = plan[0];
+      expect(action?.type).toBe('CHOOSE_COLOR');
+      if (action?.type === 'CHOOSE_COLOR') expect(DARK_COLORS).toContain(action.color);
+    }
   });
 });
