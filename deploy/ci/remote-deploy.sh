@@ -129,6 +129,14 @@ done
 [ "$health_ok" -eq 1 ] || { docker compose logs --tail 60 server >&2 || true; rollback; die "/api/health 未通过"; }
 log "健康检查通过：$(curl -fsS -m 3 http://127.0.0.1:8200/api/health)"
 
+# 把本次运行的 tag 写进 .env：手工执行 docker compose ps/logs/up 时
+# 不会因为缺少 UNO_IMAGE_TAG 而插值失败，也不会悄悄回落到别的版本
+if grep -q '^UNO_IMAGE_TAG=' .env 2>/dev/null; then
+  sed -i "s|^UNO_IMAGE_TAG=.*|UNO_IMAGE_TAG=$UNO_IMAGE_TAG|" .env
+else
+  printf 'UNO_IMAGE_TAG=%s\n' "$UNO_IMAGE_TAG" >> .env
+fi
+
 log "当前运行镜像：$(docker inspect --format '{{.Config.Image}}' uno-server 2>/dev/null || echo 未知)"
 docker compose ps
 docker image prune -f >/dev/null 2>&1 || true
