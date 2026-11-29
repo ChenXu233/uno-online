@@ -4,6 +4,52 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)。
 
+## [0.16.0-beta.0] - 2026-11-29
+
+这是 0.16 系列的首个测试版。0.15 系列未发布正式版，本次因协议与运行时结构破坏性变更而升 minor：
+主线是合入上游 UNO Flip 双面牌模式，并把 AI 推理拆成独立进程、把语音能力做成运行时可关。
+**本次是破坏性发布**，详见文末部署注意。
+
+### 新增
+
+- 合入上游 PR #211 的 UNO Flip 双面牌模式：新增 8 种颜色（浅红/蓝/绿/黄 + 深粉/青/橙/紫）与 12 种牌型，
+  牌面扩展为「当前面 + 可选背面」的双面模型；房间新增 `gameMode`（`classic` / `flip`）与 Flip 专属村规。
+- Flip 机器人基于上游 #213 的决策框架重写，覆盖翻面牌、罚摸至指定颜色、连续罚摸与换手等新机制。
+- 新增 `packages/ai-sidecar` 独立推理进程：`onnxruntime-node`、`esbuild` 与 ONNX 模型只随它分发，
+  游戏服通过 HTTP（`x-uno-ai-token`）远程调用；sidecar 未部署或不可用时 AI 机器人自动退回公平规则策略。
+- 新增语音能力开关：`MUMBLE_ICE_ENABLED=false` 时客户端完全不渲染语音入口，`/api/server/info`
+  返回 `voiceEnabled` 供前端判定。
+
+### 变更
+
+- `@zeroc/ice`、`MumbleServer` 与 `sharp` 改为首次使用时懒加载，语音未启用时不再把它们载入内存。
+- `Dockerfile` 拆成多个构建 target（`server` / `ai-sidecar` / `caddy`），游戏服镜像内不再包含 ONNX 与 esbuild。
+- 新增 CNB 国内镜像流水线（`.cnb.yml`）：构建并推送 `server`、`ai-sidecar`、`caddy`、`mumble-gateway`
+  到 `docker.cnb.cool` 制品库；`v*` Tag 会触发自动部署到腾讯云服务器（做法对齐 ChenXu233/yoyo）。
+
+### 修复
+
+- 修复 Wild Draw Color 的条件式罚摸提示谎报张数：改为由服务端下发 `pendingPenaltyUntilColor`，
+  日志与特效文案不再出现「罚摸 4 张」这类与实际不符的描述。
+- 修复 Flip 模式下机器人可能在同一回合重复追加 `PASS`、以及换手与多次出牌冲突导致的回合卡死。
+- 放宽 ai-sidecar 社区插件在加载期的 vm 执行预算，消除高负载下的测试抖动。
+
+### 验证
+
+- 全仓格式、类型检查、生产构建与 984 项包级测试通过（shared 460 / server 352 / client 66 /
+  mcp 56 / ai-sidecar 27 / e2e 13 / 发布脚本 10），全量测试连续 3 次无抖动。
+- 实机验证：`MUMBLE_ICE_ENABLED` 开关下 `/api/health` 与 `/api/server/info` 返回的 `voiceEnabled` 正确；
+  AI sidecar 地址不可达时游戏服正常启动并只输出降级告警；sidecar 在无令牌时拒绝启动、有令牌时正常返回 ONNX 决策。
+
+### 部署注意
+
+- **破坏性发布**：本次把 `PROTOCOL_VERSION` 升到 3、`RUNTIME_STATE_GENERATION` 升到 2。
+  新 server 启动时会清空 `uno:runtime:` 下的运行时状态，**所有活跃房间与对局不会保留**；
+  旧客户端握手会被拒绝并提示刷新。升级前请停止创建房间并排空活跃对局。
+- 不要用新旧 server 重叠的方式滚动发布；本次必须先停旧进程再起新进程。
+- `JWT_SECRET` 保持不变即可保留用户登录状态。
+- 本测试版不更新 Docker `latest`；测试通道使用 `beta` 或精确的 `v0.16.0-beta.0` 镜像。
+
 ## [0.15.0-beta.4] - 2026-09-01
 
 ### 修复

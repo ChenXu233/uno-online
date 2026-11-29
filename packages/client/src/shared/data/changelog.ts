@@ -6,6 +6,17 @@ export interface ChangelogEntry {
 
 export const changelog: ChangelogEntry[] = [
   {
+    version: '0.16.0-beta.0',
+    date: '2026-11-29',
+    changes: [
+      '新增 UNO Flip 双面牌模式：翻面、8 种颜色与 12 种牌型，房间可单独开启',
+      'AI 推理改为独立进程，未部署时机器人自动使用规则策略，对局不受影响',
+      '未启用语音的服务器不再显示语音入口，也不再加载语音相关模块',
+      '修复 Wild Draw Color 罚摸提示谎报张数，日志与特效文案与实际一致',
+      '本次更新会清空进行中的房间与对局，升级后页面需要刷新一次',
+    ],
+  },
+  {
     version: '0.15.0-beta.4',
     date: '2026-09-01',
     changes: [
