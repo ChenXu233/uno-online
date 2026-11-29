@@ -109,9 +109,12 @@ describe('production RL inference features', () => {
   });
 
   it('encodes every supported house-rule field', () => {
-    const expectedNames = Object.keys(DEFAULT_HOUSE_RULES).map(
-      key => `house_${key.replace(/[A-Z]/g, letter => `_${letter.toLowerCase()}`)}`,
-    );
+    // The bundled ONNX value head is frozen at a 577-wide feature vector, so the
+    // encoder can only cover the classic house-rule set. UNO Flip house rules
+    // deliberately stay out of the vector instead of silently shifting indices.
+    const expectedNames = Object.keys(DEFAULT_HOUSE_RULES)
+      .filter(key => !key.startsWith('flip'))
+      .map(key => `house_${key.replace(/[A-Z]/g, letter => `_${letter.toLowerCase()}`)}`);
     expect(RL_FEATURE_NAMES).toEqual(expect.arrayContaining(expectedNames));
   });
 

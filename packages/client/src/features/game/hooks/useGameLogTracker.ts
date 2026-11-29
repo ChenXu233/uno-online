@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import type { Card, CommittedGameAction } from '@uno-online/shared';
+import type { Card, Color, CommittedGameAction } from '@uno-online/shared';
 import { useGameStore } from '../stores/game-store';
 import type { PlayerInfo } from '../stores/game-store';
 import { useGameLogStore } from '../stores/game-log-store';
@@ -30,12 +30,34 @@ function getActionKey(action: CommittedGameAction, players: PlayerInfo[]): strin
   }
 }
 
+const COLOR_LABEL: Record<Color, string> = {
+  red: '红',
+  blue: '蓝',
+  green: '绿',
+  yellow: '黄',
+  pink: '粉',
+  teal: '青',
+  orange: '橙',
+  purple: '紫',
+};
+
+/**
+ * Flip 的 Wild Draw Color 是条件式罚摸：摸到指定色为止，命中后再追加 penaltyCount 张。
+ * 这种情况下 pendingPenaltyDraws 只是占位，直接展示张数会严重低估，因此单独措辞。
+ */
+function describePenalty(penaltyCount: number, untilColor: Color | null | undefined): string {
+  if (!untilColor) return `罚摸 ${penaltyCount} 张`;
+  const colorName = COLOR_LABEL[untilColor];
+  return penaltyCount > 0 ? `罚摸到${colorName}色为止，再摸 ${penaltyCount} 张` : `罚摸到${colorName}色为止`;
+}
+
 export function useGameLogTracker(): void {
   const lastAction = useGameStore(s => s.lastAction);
   const players = useGameStore(s => s.players);
   const discardPile = useGameStore(s => s.discardPile);
   const phase = useGameStore(s => s.phase);
   const roundNumber = useGameStore(s => s.roundNumber);
+  const penaltyUntilColor = useGameStore(s => s.pendingPenaltyUntilColor);
 
   const addLogEntry = useGameLogStore(s => s.addEntry);
   const addRoundSeparator = useGameLogStore(s => s.addRoundSeparator);
@@ -61,7 +83,18 @@ export function useGameLogTracker(): void {
 
       const typeMap: Record<
         Card['type'],
-        'play_number' | 'play_skip' | 'play_reverse' | 'play_draw_two' | 'play_wild' | 'play_wild_draw_four'
+        | 'play_number'
+        | 'play_skip'
+        | 'play_reverse'
+        | 'play_draw_two'
+        | 'play_wild'
+        | 'play_wild_draw_four'
+        | 'play_draw_one'
+        | 'play_draw_five'
+        | 'play_skip_everyone'
+        | 'play_flip'
+        | 'play_wild_draw_two'
+        | 'play_wild_draw_color'
       > = {
         number: 'play_number',
         skip: 'play_skip',
@@ -69,6 +102,12 @@ export function useGameLogTracker(): void {
         draw_two: 'play_draw_two',
         wild: 'play_wild',
         wild_draw_four: 'play_wild_draw_four',
+        draw_one: 'play_draw_one',
+        draw_five: 'play_draw_five',
+        skip_everyone: 'play_skip_everyone',
+        flip: 'play_flip',
+        wild_draw_two: 'play_wild_draw_two',
+        wild_draw_color: 'play_wild_draw_color',
       };
 
       addLogEntry({
@@ -115,7 +154,7 @@ export function useGameLogTracker(): void {
         type: 'challenge',
         playerId: lastAction.playerId,
         playerName: player.name,
-        extra: `${lastAction.succeeded ? '成功' : '失败'}，${penaltyPlayer.name} 罚摸 ${lastAction.penaltyCount} 张`,
+        extra: `${lastAction.succeeded ? '成功' : '失败'}，${penaltyPlayer.name} ${describePenalty(lastAction.penaltyCount, penaltyUntilColor)}`,
       });
     } else if (lastAction.type === 'ACCEPT') {
       const player = findPlayer(lastAction.playerId);
@@ -124,7 +163,7 @@ export function useGameLogTracker(): void {
         type: 'accept',
         playerId: lastAction.playerId,
         playerName: player.name,
-        extra: `+${lastAction.penaltyCount}`,
+        extra: describePenalty(lastAction.penaltyCount, penaltyUntilColor),
       });
     } else if (lastAction.type === 'PASS') {
       const player = findPlayer(lastAction.playerId);
@@ -135,7 +174,7 @@ export function useGameLogTracker(): void {
         playerName: player.name,
       });
     }
-  }, [lastAction, players, discardPile, addLogEntry]);
+  }, [lastAction, players, discardPile, penaltyUntilColor, addLogEntry]);
 
   // Round separator / clear logic
   useEffect(() => {

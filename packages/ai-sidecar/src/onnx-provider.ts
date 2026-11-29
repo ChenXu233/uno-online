@@ -1,5 +1,5 @@
 import * as ort from 'onnxruntime-node';
-import type { AiDecisionRequest, AiProvider, AiProviderMetadata, AiValueDecision } from './provider.js';
+import type { AiDecisionRequest, AiProvider, AiProviderMetadata, AiValueDecision } from '@uno-online/shared';
 import { loadOnnxSession } from './onnx-runtime.js';
 
 interface OnnxProviderOptions {

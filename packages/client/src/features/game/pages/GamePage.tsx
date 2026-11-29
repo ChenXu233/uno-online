@@ -30,6 +30,7 @@ import PlayerListPanel from '../components/PlayerListPanel';
 import DanmakuLayer from '../components/DanmakuLayer';
 import AntiCheatToast from '../components/AntiCheatToast';
 import GameStartRulesModal from '../components/GameStartRulesModal';
+import FlipTransition from '../components/FlipTransition';
 import ColorWave from '../components/ColorWave';
 import HotkeySettingsModal from '../components/HotkeySettingsModal';
 import OwnerTransferBanner from '../components/OwnerTransferBanner';
@@ -56,6 +57,7 @@ export default function GamePage() {
   const phase = useGameStore(s => s.phase);
   const roundNumber = useGameStore(s => s.roundNumber);
   const settings = useGameStore(s => s.settings);
+  const flipSide = useGameStore(s => s.flipSide);
   const toggleInfoDrawer = useGameStore(s => s.toggleInfoDrawer);
   const openInfoDrawer = useGameStore(s => s.openInfoDrawer);
   const backToLobby = useSuspendGame();
@@ -270,7 +272,7 @@ export default function GamePage() {
   if (!roomCode) return <Navigate to="/" replace />;
 
   return (
-    <div className="flex h-screen flex-col relative overflow-hidden">
+    <div className="flex h-screen flex-col relative overflow-hidden" data-flip-side={flipSide}>
       {connectionStatus !== 'connected' && (
         <div className="fixed inset-0 z-connection flex flex-col items-center justify-center gap-3 bg-black/75">
           {connectionStatus === 'reconnecting' && <Loader2 size={36} className="animate-spin text-white" />}
@@ -431,9 +433,12 @@ export default function GamePage() {
         <GameStartRulesModal
           open={showStartRules}
           houseRules={settings.houseRules}
+          gameMode={settings.gameMode}
           onClose={() => setShowStartRules(false)}
         />
       )}
+      {/* 翻面转场：一次性动画，播完即卸载（§6.4 不允许常驻动画） */}
+      <FlipTransition />
       <GameEffects />
       <ViewportFxLayer />
       <ColorWave />

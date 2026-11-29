@@ -20,6 +20,7 @@ const TEST_SETTINGS = {
   targetScore: 500 as const,
   houseRules: DEFAULT_HOUSE_RULES,
   allowSpectators: true,
+  gameMode: 'classic' as const,
   spectatorMode: 'hidden' as const,
 };
 

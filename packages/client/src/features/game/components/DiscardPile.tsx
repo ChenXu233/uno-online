@@ -5,6 +5,7 @@ import type { Color } from '@uno-online/shared';
 import Card from './Card';
 import { useGameStore } from '../stores/game-store';
 import { useFxStore } from '../fx/fx-store';
+import { UNO_COLOR_HEX, UNO_COLOR_LABEL } from '../constants/colors';
 
 const VISIBLE_DISCARD_STACK = 8;
 
@@ -37,24 +38,13 @@ function DiscardPile() {
     throw new Error(`Resolved wild card ${topCard.id} is missing chosenColor`);
   }
   const chosenColor = wild && !isWaitingForColor ? topCard.chosenColor : null;
-  const colorGlowMap: Record<Color, string> = {
-    red: 'rgba(255, 51, 102, 0.6)',
-    blue: 'rgba(68, 136, 255, 0.6)',
-    green: 'rgba(51, 204, 102, 0.6)',
-    yellow: 'rgba(251, 191, 36, 0.6)',
-  };
-  const colorBorderMap: Record<Color, string> = {
-    red: '#ff3366',
-    blue: '#4488ff',
-    green: '#33cc66',
-    yellow: '#fbbf24',
-  };
-  const colorLabelMap: Record<Color, string> = {
-    red: '红',
-    blue: '蓝',
-    green: '绿',
-    yellow: '黄',
-  };
+  // 8 色（含 UNO Flip 暗面）统一由 UNO_COLOR_HEX / UNO_COLOR_LABEL 派生，
+  // 光晕用 8 位 hex 的 `99` alpha（约 0.6），与既有经典配色逐位一致。
+  const colorBorderMap: Record<Color, string> = UNO_COLOR_HEX;
+  const colorGlowMap: Record<Color, string> = Object.fromEntries(
+    (Object.keys(UNO_COLOR_HEX) as Color[]).map(color => [color, `${UNO_COLOR_HEX[color]}99`]),
+  ) as Record<Color, string>;
+  const colorLabelMap: Record<Color, string> = UNO_COLOR_LABEL;
 
   return (
     <div className="flex flex-col items-center gap-1.5 z-card relative">

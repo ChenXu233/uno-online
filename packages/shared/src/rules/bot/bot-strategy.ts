@@ -2,7 +2,7 @@ import type { GameState, GameAction, DrawSide } from '../../types/game.js';
 import type { Color, Card } from '../../types/card.js';
 import type { BotConfig, BotDifficulty, BotPersonality } from '../../types/bot.js';
 import { getPlayableCards, canPlayCard, isExactJumpInMatch, isValidWildDrawFour } from '../validation.js';
-import { isWildCard, isColoredCard, getEffectiveColor } from '../../types/card.js';
+import { isWildCard, isColoredCard, getEffectiveColor, colorsForSide } from '../../types/card.js';
 import { getNextAliveIndex } from '../turn.js';
 import { DIFFICULTY_PARAMS } from './difficulty-params.js';
 import { PERSONALITY_WEIGHTS } from './personality-weights.js';
@@ -95,9 +95,11 @@ function chooseBestColor(
   config: BotStrategyConfig,
 ): Color {
   const params = DIFFICULTY_PARAMS[config.difficulty];
+  // UNO Flip：暗面只能选暗面的四色，选成亮面颜色会被引擎直接拒绝。
+  const sideColors = colorsForSide(state.flipSide);
 
   if (config.difficulty === 'novice') {
-    const colors: Color[] = ['red', 'blue', 'green', 'yellow'];
+    const colors: Color[] = [...sideColors];
     return colors[Math.floor(Math.random() * colors.length)]!;
   }
 
@@ -105,7 +107,7 @@ function chooseBestColor(
     const remaining = hand.filter(c => c.id !== playedCardId);
     const bot = state.players.find(p => p.id === botId);
     const botIndex = state.players.findIndex(p => p.id === botId);
-    const colors: Color[] = ['red', 'blue', 'green', 'yellow'];
+    const colors: Color[] = [...sideColors];
 
     const isAlly = (p: { id: string; isBot: boolean; eliminated: boolean; teamId?: number }): boolean => {
       if (p.id === botId || p.eliminated) return false;
@@ -158,9 +160,11 @@ function chooseBestColor(
   }
 
   // Normal/easy: pick best color for own hand (excluding the played card);
-  // random among ties so the choice can't be predicted from color order
-  const best = bestColorsForHand(hand, playedCardId);
-  return best[Math.floor(Math.random() * best.length)]!;
+  // random among ties so the choice can't be predicted from color order.
+  // 手里没有带色牌时 bestColorsForHand 会回落到亮面四色，必须先按当前面过滤。
+  const best = bestColorsForHand(hand, playedCardId).filter(color => sideColors.includes(color));
+  const pool = best.length > 0 ? best : sideColors;
+  return pool[Math.floor(Math.random() * pool.length)]!;
 }
 
 /**
@@ -361,20 +365,21 @@ function handleChoosingSwapTarget(state: GameState, playerId: string, config: Bo
   return [{ type: 'CHOOSE_SWAP_TARGET', playerId, targetId: target.id }];
 }
 
-const ALL_COLORS: Color[] = ['red', 'blue', 'green', 'yellow'];
-
 /**
  * Endgame solver: return every card that starts at least one winning
  * sequence, assuming the state does not change between the bot's plays.
  * The caller ranks the returned candidates with the evaluator, so the
  * strategically best line wins instead of whichever card happens to sit
  * first in the hand.
+ *
+ * `allColors` 由调用方按当前生效的牌面传入——UNO Flip 暗面时万能牌只能选暗面四色。
  */
 function solveEndgame(
   hand: Card[],
   topCard: Card,
   currentColor: Color,
   hr: { noWildFinish: boolean; noFunctionCardFinish: boolean },
+  allColors: readonly Color[],
 ): Card[] {
   if (hand.length > 3 || hand.length === 0) return [];
 
@@ -386,7 +391,7 @@ function solveEndgame(
       if (remaining.length === 1 && isFinishBlocked(card, remaining, hr)) continue;
       const rest = remaining.filter((_, j) => j !== i);
       if (isWildCard(card)) {
-        for (const c of ALL_COLORS) {
+        for (const c of allColors) {
           if (canWin(rest, card, c)) return true;
         }
       } else {
@@ -407,7 +412,7 @@ function solveEndgame(
       continue;
     }
     if (isWildCard(card)) {
-      if (ALL_COLORS.some(c => canWin(rest, card, c))) winningStarts.push(card);
+      if (allColors.some(c => canWin(rest, card, c))) winningStarts.push(card);
     } else {
       const nextColor = isColoredCard(card) ? card.color : currentColor;
       if (canWin(rest, card, nextColor)) winningStarts.push(card);
@@ -546,7 +551,7 @@ function handlePlaying(state: GameState, playerId: string, config: BotStrategyCo
     topCard &&
     state.currentColor
   ) {
-    const winningStarts = solveEndgame(player.hand, topCard, state.currentColor, hr);
+    const winningStarts = solveEndgame(player.hand, topCard, state.currentColor, hr, colorsForSide(state.flipSide));
     if (winningStarts.length > 0) {
       const scored = evaluateCards(player.hand, winningStarts, state, playerId, params, weights);
       const pick = applyMistake(scored, params.mistakeRate);
@@ -566,7 +571,11 @@ function handlePlaying(state: GameState, playerId: string, config: BotStrategyCo
     const sameValue = player.hand.filter(
       c => c.id !== pick.id && c.type === 'number' && (c as { value: number }).value === pickValue,
     );
-    if (sameValue.length > 0 && params.specialCardAwareness > 0) {
+    // 打出会中断回合的数字牌时不能连出：出牌后局面会跳到别的阶段
+    // （7 牌交换 → choosing_swap_target，0 牌旋转 → 手牌已经不是自己的），
+    // 后续连出动作必然被引擎拒绝。
+    const interruptsTurn = (hr.sevenSwapHands && pickValue === 7) || (hr.zeroRotateHands && pickValue === 0);
+    if (sameValue.length > 0 && params.specialCardAwareness > 0 && !interruptsTurn) {
       let chainCount: number;
       if (hr.bombCard) {
         // Coalition: only bomb if net damage to humans > allies
@@ -599,7 +608,13 @@ function handlePlaying(state: GameState, playerId: string, config: BotStrategyCo
         for (let i = 0; i < chainCount; i++) {
           actions.push({ type: 'PLAY_CARD', playerId, cardId: orderedSameValue[i]!.id });
         }
-        actions.push({ type: 'PASS', playerId });
+        // 只有手里还留着同数字的牌时，multiPlayPost 才会把回合留给自己，
+        // 这时才需要用 PASS 结束连出。若连出把同数字牌打光，轮次已经推进，
+        // 这个 PASS 会被引擎拒绝——而服务端的机器人循环遇到被拒动作就 break
+        // 且不再重新调度，整局会永久卡死。
+        if (sameValue.length - chainCount > 0) {
+          actions.push({ type: 'PASS', playerId });
+        }
       }
     }
   }

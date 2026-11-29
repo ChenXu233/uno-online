@@ -20,6 +20,12 @@ services:
       retries: 5
     volumes:
       - ./data/redis:/data
+    # Compose v2 在非 Swarm 下同样支持 deploy.resources.limits。
+    # 取值依据实施方案 §6.1：运行时状态是房间/对局 JSON 快照，规模有限。
+    deploy:
+      resources:
+        limits:
+          memory: 128m
 
   server:
     image: djkcyl/uno-online-server:latest
@@ -36,7 +42,9 @@ services:
       DEV_MODE: ${DEV_MODE:-false}
       ROOM_IDLE_TIMEOUT_MS: ${ROOM_IDLE_TIMEOUT_MS:-7200000}
       GITHUB_PROXY: ${GITHUB_PROXY:-}
-      MUMBLE_ICE_ENABLED: ${MUMBLE_ICE_ENABLED:-true}
+      # 与 .env.example 保持同一个默认值 false：默认不部署语音。
+      # 部署 Mumble ICE 频道管理时必须显式设为 true。
+      MUMBLE_ICE_ENABLED: ${MUMBLE_ICE_ENABLED:-false}
       MUMBLE_ICE_HOST: ${MUMBLE_ICE_HOST:-mumble}
       MUMBLE_ICE_PORT: ${MUMBLE_ICE_PORT:-6502}
       MUMBLE_ICE_SECRET: ${MUMBLE_ICE_SECRET:-uno-online-mumble-ice-secret}
@@ -45,15 +53,17 @@ services:
       MUMBLE_CHANNEL_PREFIX: ${MUMBLE_CHANNEL_PREFIX:-UNO }
       TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}
       TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-}
-      UNO_AI_PLUGINS_DIR: /ai/plugins
-      UNO_AI_PLUGIN_SETTINGS_FILE: /ai/state/settings.json
+      # AI 推理外置在 ai-sidecar 容器；插件目录、插件启停状态和 ONNX 执行后端
+      # 都改由 ai-sidecar 读取，server 侧不再需要（多余的变量没人读）。
+      # 未部署 sidecar 时 URL 指向不存在的容器是允许的降级状态：server 对 sidecar
+      # 没有硬依赖，探测失败只会发告警，RL 机器人自动退回公平规则机器人。
+      UNO_AI_SIDECAR_URL: ${UNO_AI_SIDECAR_URL:-http://ai-sidecar:3010}
+      UNO_AI_SIDECAR_TOKEN: ${UNO_AI_SIDECAR_TOKEN:-}
       UNO_AI_DECISION_TIMEOUT_MS: ${UNO_AI_DECISION_TIMEOUT_MS:-1500}
-      UNO_RL_ONNX_EP: ${UNO_RL_ONNX_EP:-cpu}
+      NODE_OPTIONS: --max-old-space-size=512
       PORT: '3001'
     volumes:
       - ./data/sqlite:/data
-      - ${UNO_AI_PLUGINS_HOST_DIR:-./data/ai-plugins}:/ai/plugins:ro
-      - ${UNO_AI_PLUGIN_STATE_HOST_DIR:-./data/ai-plugin-state}:/ai/state
     healthcheck:
       test:
         [
@@ -68,6 +78,56 @@ services:
       start_period: 20s
     stop_grace_period: 30s
     restart: unless-stopped
+    # 512m 依据实施方案 §6.1：SIGTERM 后要完成 drain/flush，堆上限与之对齐。
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+
+  # 可选部署：默认 docker compose up 不会启动本服务，需要时显式启用 profile：
+  #   docker compose --profile ai up -d
+  #   docker compose --profile ai pull ai-sidecar
+  # 它是纯内网服务，不发布任何宿主机端口，只有 server 通过 http://ai-sidecar:3010 访问。
+  ai-sidecar:
+    image: djkcyl/uno-online-ai-sidecar:latest
+    profiles: [ai]
+    environment:
+      # 两侧必须使用完全相同的值。这里刻意用 ${VAR:-} 的空默认而不是 compose 的必填语法
+      # ${VAR:?}：Compose 在应用 profile 之前会对整个文件做变量插值，:? 会让「没部署
+      # ai-sidecar 的默认 docker compose up」也直接报错，等于把可选服务变成全局硬依赖。
+      # 「未设置令牌就拒绝启动」由 sidecar 进程自己保证（packages/ai-sidecar/src/index.ts
+      # 会打印「未配置 UNO_AI_SIDECAR_TOKEN，拒绝启动」并以退出码 1 退出），
+      # 用 --profile ai 启动时会立刻失败而不是带病运行。
+      UNO_AI_SIDECAR_TOKEN: ${UNO_AI_SIDECAR_TOKEN:-}
+      UNO_AI_SIDECAR_PORT: '3010'
+      UNO_AI_PLUGINS_DIR: /ai/plugins
+      UNO_AI_PLUGIN_SETTINGS_FILE: /ai/state/settings.json
+      UNO_RL_ONNX_EP: ${UNO_RL_ONNX_EP:-cpu}
+      NODE_OPTIONS: --max-old-space-size=512
+    volumes:
+      # 社区 AI 插件只读；插件启停状态必须可写，并由 sidecar 持久化。
+      - ${UNO_AI_PLUGINS_HOST_DIR:-./data/ai-plugins}:/ai/plugins:ro
+      - ${UNO_AI_PLUGIN_STATE_HOST_DIR:-./data/ai-plugin-state}:/ai/state
+    healthcheck:
+      # /healthz 不需要令牌；start_period 放宽到 30s，因为启动时要加载 ONNX 会话。
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3010/healthz').then(response => { if (!response.ok) process.exit(1); }).catch(() => process.exit(1));",
+        ]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 30s
+    # 收到 SIGTERM 后先释放 ONNX 会话再关闭监听，30s 宽限足够。
+    stop_grace_period: 30s
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 512m
 
   caddy:
     image: djkcyl/uno-online-caddy:latest
@@ -90,6 +150,10 @@ services:
       retries: 5
       start_period: 10s
     restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 128m
 
   mumble:
     image: mumblevoip/mumble-server:latest
@@ -103,6 +167,10 @@ services:
       MUMBLE_CONFIG_ICE: ${MUMBLE_CONFIG_ICE:-tcp -h 0.0.0.0 -p 6502}
       MUMBLE_CONFIG_ICESECRETWRITE: ${MUMBLE_ICE_SECRET:-uno-online-mumble-ice-secret}
     restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 256m
 
   mumble-gateway:
     image: djkcyl/uno-online-mumble-gateway:latest
@@ -113,3 +181,7 @@ services:
     ports:
       - '${MUMBLE_GATEWAY_PORT:-64737}:64737'
     restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 256m

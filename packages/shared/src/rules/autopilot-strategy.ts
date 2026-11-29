@@ -1,19 +1,37 @@
 import type { GameState, GameAction, DrawSide } from '../types/game.js';
 import type { Color, Card } from '../types/card.js';
 import { getPlayableCards, isExactJumpInMatch } from './validation.js';
+import { colorsForSide } from '../types/card.js';
 import type { AutomationCycleGuard } from './bot/automation-cycle-guard.js';
 import { enumerateLegalActionPlans } from './bot/legal-action-plans.js';
 
-function bestColor(hand: Card[], excludeId?: string): Color {
-  const counts: Record<Color, number> = { red: 0, blue: 0, green: 0, yellow: 0 };
+function bestColor(state: GameState, hand: Card[], excludeId?: string): Color {
+  const counts: Record<Color, number> = {
+    red: 0,
+    blue: 0,
+    green: 0,
+    yellow: 0,
+    pink: 0,
+    teal: 0,
+    orange: 0,
+    purple: 0,
+  };
   for (const c of hand) {
     if (c.color && c.id !== excludeId) counts[c.color]++;
   }
-  return (Object.entries(counts).sort((a, b) => b[1] - a[1])[0]?.[0] ?? 'red') as Color;
+  // UNO Flip：暗面只能选暗面四色，选成亮面颜色会被引擎拒绝。
+  const candidates = colorsForSide(state.flipSide);
+  return candidates.reduce((best, color) => (counts[color] > counts[best] ? color : best), candidates[0]!);
 }
 
-function playCardActions(playerId: string, card: Card, hand: Card[], chooseColorOnPlay = false): GameAction[] {
-  const color = bestColor(hand, card.id);
+function playCardActions(
+  playerId: string,
+  card: Card,
+  state: GameState,
+  hand: Card[],
+  chooseColorOnPlay = false,
+): GameAction[] {
+  const color = bestColor(state, hand, card.id);
   const actions: GameAction[] = [
     {
       type: 'PLAY_CARD',
@@ -55,7 +73,7 @@ function chooseJumpInActionUnchecked(state: GameState, playerId: string): GameAc
   if (!player || !topCard) return [];
   const card = player.hand.find(c => isExactJumpInMatch(c, topCard));
   if (!card) return [];
-  return playCardActions(playerId, card, player.hand);
+  return playCardActions(playerId, card, state, player.hand);
 }
 
 export function chooseJumpInAction(
@@ -100,7 +118,7 @@ function chooseAutopilotActionUnchecked(state: GameState, playerId: string): Gam
             (hr.crossStack && (c.type === 'draw_two' || c.type === 'wild_draw_four')),
         );
         if (stackable) {
-          const chosenColor = stackable.type === 'wild_draw_four' ? bestColor(player.hand) : undefined;
+          const chosenColor = stackable.type === 'wild_draw_four' ? bestColor(state, player.hand) : undefined;
           return [{ type: 'PLAY_CARD', playerId, cardId: stackable.id, ...(chosenColor ? { chosenColor } : {}) }];
         }
       }
@@ -124,7 +142,7 @@ function chooseAutopilotActionUnchecked(state: GameState, playerId: string): Gam
   }
 
   if (state.phase === 'choosing_color') {
-    return [{ type: 'CHOOSE_COLOR', playerId, color: bestColor(player.hand) }];
+    return [{ type: 'CHOOSE_COLOR', playerId, color: bestColor(state, player.hand) }];
   }
 
   if (state.phase === 'choosing_swap_target') {
@@ -167,7 +185,7 @@ function chooseAutopilotActionUnchecked(state: GameState, playerId: string): Gam
     const pick = pickPlayableCard(playableAfterDraw, state.currentColor);
     const needsColorOnPlay =
       pick.type === 'wild_draw_four' && state.drawStack > 0 && (hr.stackDrawFour || hr.crossStack);
-    return playCardActions(playerId, pick, player.hand, needsColorOnPlay);
+    return playCardActions(playerId, pick, state, player.hand, needsColorOnPlay);
   }
 
   if (state.drawStack > 0) {
@@ -187,7 +205,7 @@ function chooseAutopilotActionUnchecked(state: GameState, playerId: string): Gam
       });
       if (stackable.length > 0) {
         const pick = stackable[0]!;
-        return playCardActions(playerId, pick, player.hand, pick.type === 'wild_draw_four');
+        return playCardActions(playerId, pick, state, player.hand, pick.type === 'wild_draw_four');
       }
     }
 
@@ -217,7 +235,7 @@ function chooseAutopilotActionUnchecked(state: GameState, playerId: string): Gam
 
   const pick = pickPlayableCard(playable, state.currentColor);
   const needsColorOnPlay = pick.type === 'wild_draw_four' && state.drawStack > 0 && (hr.stackDrawFour || hr.crossStack);
-  return playCardActions(playerId, pick, player.hand, needsColorOnPlay);
+  return playCardActions(playerId, pick, state, player.hand, needsColorOnPlay);
 }
 
 export function chooseAutopilotAction(

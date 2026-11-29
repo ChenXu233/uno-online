@@ -1,5 +1,6 @@
 export {
   createDeck,
+  createFlipDeck,
   shuffleDeck,
   reshuffleDiscardIntoDeck,
   reshuffleSideFromDiscard,
@@ -7,7 +8,7 @@ export {
   serializeDecks,
   cardToIdentity,
 } from './deck.js';
-export type { CardIdentity } from './deck.js';
+export type { CardIdentity, CardFaceIdentity } from './deck.js';
 export {
   canPlayCard,
   getPlayableCards,
@@ -16,10 +17,11 @@ export {
   isExactJumpInMatch,
 } from './validation.js';
 export { getNextPlayerIndex, getNextAliveIndex, countAlivePlayers, rotateHands, reverseDirection } from './turn.js';
-export { dealCards, handleFirstDiscard, initializeGame, initializeNextRound } from './setup.js';
+export { dealCards, handleFirstDiscard, deriveFirstCardEffect, initializeGame, initializeNextRound } from './setup.js';
 export type { DealResult, FirstCardEffect, FirstDiscardResult } from './setup.js';
 export { calculateRoundScore, calculateRoundScores } from './scoring.js';
-export { applyAction } from './game-engine.js';
+export { applyAction, startPenaltyDraw, startPenaltyDrawUntilColor } from './game-engine.js';
+export { flipAll, isFlipOnlyType } from './flip.js';
 export { applyActionWithHouseRules } from './house-rules-engine.js';
 export type { HouseRulePlugin, RuleMetadata, RuleContext, PreCheckResult } from './house-rule-types.js';
 export { buildRuleContext } from './house-rule-helpers.js';

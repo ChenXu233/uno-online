@@ -1,5 +1,11 @@
 import { createHash } from 'node:crypto';
-import { AutomationCycleGuard, initializeGame, applyActionWithHouseRules, isBotConfig } from '@uno-online/shared';
+import {
+  AutomationCycleGuard,
+  initializeGame,
+  applyActionWithHouseRules,
+  isBotConfig,
+  stripCardBack,
+} from '@uno-online/shared';
 import { initializeNextRound, serializeDecks } from '@uno-online/shared';
 import type { GameState, GameAction, RoomSettings, UserRole, BotConfig } from '@uno-online/shared';
 import type { Card } from '@uno-online/shared';
@@ -52,7 +58,7 @@ export class GameSession {
 
   static create(players: GameSessionPlayerData[], settings: RoomSettings): GameSession {
     for (const player of players) GameSession.requireCurrentPlayerData(player);
-    const state = initializeGame(players, settings.houseRules);
+    const state = initializeGame(players, settings.houseRules, settings.gameMode);
     const deckHash = GameSession.computeDeckHash(state);
     const now = Date.now();
     const stateWithExtras = {
@@ -107,16 +113,24 @@ export class GameSession {
     const threshold = this.state.settings.houseRules.handRevealThreshold;
     const fullPile = this.state.discardPile;
     const truncated = fullPile.length > GameSession.DISCARD_TRUNCATE;
+    const isFlip = this.state.settings.gameMode === 'flip';
+    // 村规「背面透视」：允许本人看到自己手牌的背面（休闲向，默认关闭）
+    const showOwnBacks = isFlip && this.state.settings.houseRules.flipShowOwnBacks;
     return {
       viewerId,
       phase: this.state.phase,
       players: this.state.players.map(p => {
         const reveal = shouldReveal(p.id) || (threshold !== null && p.hand.length > 0 && p.hand.length <= threshold);
+        // 手牌一律剥离背面：本人不该看到自己的背面，别人则通过 handBacks 看背面
+        const isSelf = p.id === viewerId;
         return {
           id: p.id,
           name: p.name,
-          hand: reveal ? p.hand : [],
+          hand: reveal ? (showOwnBacks && isSelf ? p.hand : p.hand.map(stripCardBack)) : [],
           handCount: p.hand.length,
+          ...(isFlip && !isSelf
+            ? { handBacks: p.hand.map(c => c.back).filter((b): b is NonNullable<typeof b> => b !== undefined) }
+            : {}),
           score: p.score,
           roundWins: p.roundWins,
           connected: p.connected,
@@ -135,8 +149,10 @@ export class GameSession {
       direction: this.state.direction,
       discardPile: truncated ? fullPile.slice(-GameSession.DISCARD_TRUNCATE) : fullPile,
       currentColor: this.state.currentColor,
+      flipSide: this.state.flipSide,
       drawStack: this.state.drawStack,
       pendingPenaltyDraws: this.state.pendingPenaltyDraws,
+      pendingPenaltyUntilColor: this.state.pendingPenaltyUntilColor ?? null,
       deckLeftCount: this.state.deckLeft.length,
       deckRightCount: this.state.deckRight.length,
       roundNumber: this.state.roundNumber,
@@ -157,9 +173,10 @@ export class GameSession {
 
   getGameUpdateBatch(): { baseView: PlayerView; hands: Map<string, Card[]> } {
     const baseView = this.buildPlayerViews('__batch__', () => false);
+    // 下发给本人的手牌必须剥离背面
     const hands = new Map<string, Card[]>();
     for (const p of this.state.players) {
-      hands.set(p.id, p.hand);
+      hands.set(p.id, p.hand.map(stripCardBack));
     }
     return { baseView, hands };
   }
@@ -177,7 +194,9 @@ export class GameSession {
       const prevPlayer = prevState.players.find(p => p.id === action.playerId);
       const newPlayer = newState.players.find(p => p.id === action.playerId);
       if (prevPlayer && newPlayer && newPlayer.hand.length > prevPlayer.hand.length) {
-        drawnCard = newPlayer.hand[newPlayer.hand.length - 1];
+        // game:card_drawn 直接下发这张牌给摸牌者本人，因此同样要剥离背面（设计文档 §5.2）
+        const drawn = newPlayer.hand[newPlayer.hand.length - 1];
+        drawnCard = drawn ? stripCardBack(drawn) : undefined;
       }
     }
 
@@ -348,7 +367,7 @@ export class GameSession {
       botConfig: p.botConfig,
     }));
     const settings = this.state.settings;
-    const fresh = initializeGame(players, settings.houseRules);
+    const fresh = initializeGame(players, settings.houseRules, settings.gameMode);
     const deckHash = GameSession.computeDeckHash(fresh);
     const now = Date.now();
     this.state = { ...fresh, settings, deckHash, chatHistory: [], gameStartedAt: now, turnStartedAt: now };

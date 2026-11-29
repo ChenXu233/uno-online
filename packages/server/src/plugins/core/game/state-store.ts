@@ -1,5 +1,5 @@
 import type { KvStore } from '../../../kv/types.js';
-import { isBotConfig, isCurrentRoomSettings, isUserRole } from '@uno-online/shared';
+import { DARK_COLORS, LIGHT_COLORS, isBotConfig, isCurrentRoomSettings, isUserRole } from '@uno-online/shared';
 import type { LiveGameState } from './session.js';
 import { clearNextRoundExclusions, getNextRoundExclusions, restoreNextRoundExclusions } from './lifecycle-state.js';
 import {
@@ -80,7 +80,8 @@ const GAME_PHASES = new Set([
   'game_over',
 ]);
 const GAME_DIRECTIONS = new Set(['clockwise', 'counter_clockwise']);
-const CARD_COLORS = new Set(['red', 'blue', 'green', 'yellow']);
+const CARD_COLORS: ReadonlySet<string> = new Set([...LIGHT_COLORS, ...DARK_COLORS]);
+const FLIP_SIDES = new Set(['light', 'dark']);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
@@ -220,6 +221,23 @@ function requirePersistedGameState(value: unknown): LiveGameState {
   if (typeof value['direction'] !== 'string' || !GAME_DIRECTIONS.has(value['direction'])) {
     throw new GameStateCorruptionError('Persisted game state has an invalid direction');
   }
+  if (typeof value['flipSide'] !== 'string' || !FLIP_SIDES.has(value['flipSide'])) {
+    throw new GameStateCorruptionError('Persisted game state has an invalid flipSide');
+  }
+  const penaltyUntilColor = value['pendingPenaltyUntilColor'];
+  if (
+    penaltyUntilColor !== undefined &&
+    penaltyUntilColor !== null &&
+    (typeof penaltyUntilColor !== 'string' || !CARD_COLORS.has(penaltyUntilColor))
+  ) {
+    throw new GameStateCorruptionError('Persisted game state has an invalid pendingPenaltyUntilColor');
+  }
+  for (const optionalCountField of ['pendingPenaltyUntilColorDrawn', 'pendingPenaltyExtra'] as const) {
+    const count = value[optionalCountField];
+    if (count !== undefined && (typeof count !== 'number' || !Number.isInteger(count) || count < 0)) {
+      throw new GameStateCorruptionError(`Persisted game state has an invalid ${optionalCountField}`);
+    }
+  }
   if (
     value['currentColor'] !== null &&
     (typeof value['currentColor'] !== 'string' || !CARD_COLORS.has(value['currentColor']))
@@ -250,7 +268,10 @@ function requirePersistedGameState(value: unknown): LiveGameState {
         !Number.isInteger(entry['count']) ||
         typeof entry['nextPlayerIndex'] !== 'number' ||
         !Number.isInteger(entry['nextPlayerIndex']) ||
-        (entry['sourcePlayerId'] !== null && typeof entry['sourcePlayerId'] !== 'string'),
+        (entry['sourcePlayerId'] !== null && typeof entry['sourcePlayerId'] !== 'string') ||
+        (entry['untilColor'] != null &&
+          (typeof entry['untilColor'] !== 'string' || !CARD_COLORS.has(entry['untilColor']))) ||
+        (entry['extra'] !== undefined && (typeof entry['extra'] !== 'number' || !Number.isInteger(entry['extra']))),
     )
   ) {
     throw new GameStateCorruptionError('Persisted game state has an invalid pendingPenaltyQueue');

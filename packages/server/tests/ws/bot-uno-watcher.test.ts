@@ -67,6 +67,7 @@ function makeState(options: { jumpIn?: boolean } = {}): GameState {
       turnTimeLimit: 30,
       targetScore: 500,
       allowSpectators: true,
+      gameMode: 'classic' as const,
       spectatorMode: 'hidden',
       houseRules: {
         ...DEFAULT_HOUSE_RULES,

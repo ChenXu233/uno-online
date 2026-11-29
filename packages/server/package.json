@@ -6,9 +6,8 @@
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "start": "tsx dist/index.js",
-    "build": "tsc && pnpm run build:copy-voice && pnpm run build:copy-rl-model",
+    "build": "tsc && pnpm run build:copy-voice",
     "build:copy-voice": "node -e \"require('fs').mkdirSync('dist/voice/generated',{recursive:true});require('fs').copyFileSync('src/voice/generated/MumbleServer.js','dist/voice/generated/MumbleServer.js')\"",
-    "build:copy-rl-model": "node -e \"const f=require('fs');f.mkdirSync('dist/ai/models',{recursive:true});for(const n of ['uno-rl.onnx','uno-rl.manifest.json'])f.copyFileSync('src/ai/models/'+n,'dist/ai/models/'+n)\"",
     "test": "vitest run",
     "test:watch": "vitest",
     "db:generate": "echo 'No codegen needed with Kysely'",
@@ -22,12 +21,10 @@
     "@zeroc/ice": "^3.8.2",
     "bcryptjs": "^3.0.3",
     "dotenv": "^17.4.2",
-    "esbuild": "^0.28.2",
     "fastify": "^5.12.0",
     "ioredis": "^6.0.0",
     "jsonwebtoken": "^9.0.3",
     "kysely": "^0.29.5",
-    "onnxruntime-node": "1.27.0",
     "sharp": "^0.35.3",
     "socket.io": "^4.8.3",
     "undici": "^8.10.0"

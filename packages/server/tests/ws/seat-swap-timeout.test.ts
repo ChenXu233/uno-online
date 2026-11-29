@@ -19,6 +19,7 @@ describe('seat swap timeout identity', () => {
       targetScore: 500,
       houseRules: DEFAULT_HOUSE_RULES,
       allowSpectators: true,
+      gameMode: 'classic' as const,
       spectatorMode: 'hidden',
     });
     await takeSeat(kv, 'SWAP01', 0, {

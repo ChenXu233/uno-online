@@ -1,15 +1,31 @@
 import type { HouseRulePlugin } from '../house-rule-types.js';
 import type { GameState, GameAction } from '../../types/game.js';
 import type { RuleContext, PreCheckResult } from '../house-rule-types.js';
+import { isWildCard } from '../../types/card.js';
+import { canStackOnto } from '../stack-rules.js';
 
 export const stacking: HouseRulePlugin = {
   meta: {
     id: 'stacking',
-    keys: ['stackDrawTwo', 'stackDrawFour', 'crossStack'],
-    label: '+2/+4 叠加',
-    description: '被 +2/+4 时可叠加给下家',
+    keys: [
+      'stackDrawTwo',
+      'stackDrawFour',
+      'crossStack',
+      'flipStackDrawOne',
+      'flipStackDrawFive',
+      'flipStackWildDraw',
+      'flipEscalateOnly',
+    ],
+    label: '罚摸叠加',
+    description: '被罚摸牌打中时可叠加给下家（经典 +2/+4，Flip +1/+5/万能罚摸）',
   },
-  isEnabled: hr => hr.stackDrawTwo || hr.stackDrawFour || hr.crossStack,
+  isEnabled: hr =>
+    hr.stackDrawTwo ||
+    hr.stackDrawFour ||
+    hr.crossStack ||
+    hr.flipStackDrawOne ||
+    hr.flipStackDrawFive ||
+    hr.flipStackWildDraw,
   preCheck: (state: GameState, action: GameAction, ctx: RuleContext): PreCheckResult => {
     const hr = state.settings.houseRules;
 
@@ -25,15 +41,17 @@ export const stacking: HouseRulePlugin = {
       const player = state.players[playerIdx]!;
       const card = player.hand.find(c => c.id === action.cardId);
       if (!card) return { handled: true, state };
-      const canStack =
-        (hr.stackDrawFour && card.type === 'wild_draw_four') ||
-        (hr.crossStack && (card.type === 'draw_two' || card.type === 'wild_draw_four'));
-      if (!canStack) return { handled: false };
+      const topDuringChallenge = state.discardPile[state.discardPile.length - 1];
+      if (!topDuringChallenge || !canStackOnto(card, topDuringChallenge, hr)) return { handled: false };
 
-      // A counter-stacked WD4 must declare its color atomically. Moving to
+      // A counter-stacked wild draw card must declare its color atomically. Moving to
       // choosing_color here without first removing the card lets CHOOSE_COLOR
       // return to the exact same challenge and creates a repeatable no-op.
-      if (card.type === 'wild_draw_four' && !action.chosenColor) {
+      // wild_draw_two / wild_draw_color 是 Flip 版的同一约束。
+      if (
+        (card.type === 'wild_draw_four' || card.type === 'wild_draw_two' || card.type === 'wild_draw_color') &&
+        !action.chosenColor
+      ) {
         return { handled: true, state };
       }
 
@@ -41,7 +59,8 @@ export const stacking: HouseRulePlugin = {
         ...state,
         phase: 'playing',
         pendingDrawPlayerId: null,
-        drawStack: 4 + state.pendingRevengeDraws,
+        // 挑战中的那张万能罚摸牌自身的固定罚则；条件式罚摸（摸到指定色）没有固定张数，记 0。
+        drawStack: ctx.getCardDrawPenalty(topDuringChallenge) + state.pendingRevengeDraws,
         pendingRevengeDraws: 0,
         currentPlayerIndex: playerIdx,
       };
@@ -55,12 +74,7 @@ export const stacking: HouseRulePlugin = {
       const card = player.hand.find(c => c.id === action.cardId);
       if (!card) return { handled: true, state };
       const topCard = state.discardPile[state.discardPile.length - 1];
-      const canStack =
-        (hr.stackDrawTwo && card.type === 'draw_two' && topCard?.type === 'draw_two') ||
-        (hr.stackDrawFour && card.type === 'wild_draw_four' && topCard?.type === 'wild_draw_four') ||
-        (hr.crossStack &&
-          ((card.type === 'draw_two' && topCard?.type === 'wild_draw_four') ||
-            (card.type === 'wild_draw_four' && topCard?.type === 'draw_two')));
+      const canStack = topCard !== undefined && canStackOnto(card, topCard, hr);
       if (canStack) {
         return { handled: true, state: ctx.putAttackCardOnStack(state, action, card, ctx.getCardDrawPenalty(card)) };
       }
@@ -73,7 +87,9 @@ export const stacking: HouseRulePlugin = {
       const player = state.players[state.currentPlayerIndex];
       if (player?.id !== action.playerId) return { handled: false };
       const card = player.hand.find(c => c.id === action.cardId);
-      if (card?.type === 'wild_draw_four') return { handled: false };
+      // 万能罚摸牌（经典 +4、Flip 万能 +2 / 万能摸色）走正常的 选色 → 质疑 流程，不在这里起叠。
+      // 注意不能按固定罚摸张数判断：万能摸色的张数是不确定的（getCardDrawPenalty 返回 0）。
+      if (card && isWildCard(card) && card.type !== 'wild') return { handled: false };
       const topCard = state.discardPile[state.discardPile.length - 1];
       if (
         card &&

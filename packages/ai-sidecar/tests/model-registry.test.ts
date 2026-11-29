@@ -4,16 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as ort from 'onnxruntime-node';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AI_FEATURE_SCHEMA } from '../../src/ai/provider.js';
-import {
-  AiPluginNotFoundError,
-  AiProviderRegistry,
-  BUILTIN_AI_PROVIDER_ID,
-  BuiltInAiPluginMutationError,
-  validateCommunityPluginManifest,
-} from '../../src/ai/model-registry.js';
-import { MAX_COMMUNITY_STRATEGY_BYTES } from '../../src/ai/community-plugin.js';
-import { MAX_COMMUNITY_ONNX_TENSOR_ELEMENTS } from '../../src/ai/community-onnx-runtime.js';
+import { AI_FEATURE_SCHEMA, AiPluginNotFoundError, BuiltInAiPluginMutationError } from '@uno-online/shared';
+import { AiProviderRegistry, BUILTIN_AI_PROVIDER_ID, validateCommunityPluginManifest } from '../src/model-registry.js';
+import { MAX_COMMUNITY_STRATEGY_BYTES } from '../src/community-plugin.js';
+import { MAX_COMMUNITY_ONNX_TENSOR_ELEMENTS } from '../src/community-onnx-runtime.js';
 
 const temporaryDirectories: string[] = [];
 const originalPluginsDir = process.env['UNO_AI_PLUGINS_DIR'];
@@ -70,7 +64,7 @@ async function createPluginPackage(options?: {
     capabilities: { minPlayers: 2, maxPlayers: 10, supportedHouseRules: 'all' },
   } as Record<string, unknown>;
   if (options?.withOnnx) {
-    const bundledPath = new URL('../../src/ai/models/uno-rl.onnx', import.meta.url);
+    const bundledPath = new URL('../src/models/uno-rl.onnx', import.meta.url);
     const modelBytes = await readFile(bundledPath);
     await copyFile(bundledPath, join(packageDir, 'model.onnx'));
     manifest['onnx'] = {

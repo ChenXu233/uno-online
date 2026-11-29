@@ -37,13 +37,51 @@
 预发布 Tag（例如 `v1.2.0-beta.0`）会创建 GitHub prerelease，更新 Docker `beta` 但不更新 Docker
 `latest`；npm 包使用预发布标识的第一个字段作为 dist-tag，例如 `0.15.0-beta.0` 发布到 `beta`，不会覆盖
 `latest`。
-工作流不发布 `mumble-gateway`，也不连接或重启生产服务器。
+工作流不发布 `mumble-gateway`，也不连接或重启生产服务器；国内制品库镜像以及 `mumble-gateway` 由
+CNB 流水线补齐，见本节之后的“CNB 国内镜像流水线”。
 
 生产 Komodo 每天 03:00 检查当前选择的镜像通道，并自动更新 UNO 的 `server` 与 `caddy`。因此“GitHub
 workflow 不直接部署”不等于“生产永远需要手工部署”：兼容版本会在制品发布后由 Komodo 的下一次检查接管；
 需要立即上线时可在 Komodo 中手动 Check/Deploy。Beta 制品只有在 Stack 已切到 `beta` 时才会自动上线。
 破坏性发布必须在推送会移动当前镜像通道的版本 Tag 之前关闭 Stack Auto Update，具体操作见
 [部署文档](deployment.md)。
+
+### CNB 国内镜像流水线（`.cnb.yml`）
+
+仓库根目录的 `.cnb.yml` 是 [CNB（cnb.cool）](https://docs.cnb.cool/zh/build/configuration.md) 云原生构建
+的配置，负责国内镜像构建。它和 GitHub Actions 的分工是：
+
+| 能力                                      | GitHub Actions      | CNB              |
+| ----------------------------------------- | ------------------- | ---------------- |
+| 代码校验、类型检查、全仓测试              | 是（`ci.yml`）      | 否               |
+| MCP npm 发布（OIDC）                      | 是（`release.yml`） | 否               |
+| Docker Hub 镜像 `djkcyl/uno-online-*`     | 是（`release.yml`） | 否               |
+| 国内制品库镜像 `docker.cnb.cool/<slug>/*` | 否                  | 是（`.cnb.yml`） |
+| 直接部署生产                              | 否                  | 否               |
+
+- **触发与 Tag**：`main` 分支 push 构建并推送 `server`、`ai-sidecar`、`caddy`、`mumble-gateway`
+  四个镜像，只打 `main` 与 `sha-<提交>` Tag，刻意不动 `latest`/`beta`；`v*` Tag push 才打精确版本
+  Tag，并按是否为预发布决定更新 `latest`（正式版）还是 `beta`（`*-beta.N`）。
+- **制品库与凭据**：镜像推到
+  `docker.cnb.cool/<CNB_REPO_SLUG_LOWERCASE>/{server,ai-sidecar,caddy,mumble-gateway}`。
+  流水线声明 `services: [docker]` 后，CNB 会注入 dind 并自动 `docker login` 到制品库镜像源，
+  因此不需要任何仓库 Secret（零密钥配置），也不依赖 Docker Hub 代理。
+- **补上 `mumble-gateway`**：`docker-compose.yml` 引用了 `djkcyl/uno-online-mumble-gateway`，
+  但 `release.yml` 只构建 `server` 与 `caddy`。CNB 侧用 `mumble.Dockerfile` 把它补上。
+- **绝不部署**：两条 pipeline 都只有 `docker build` 与 `docker push`，没有 SSH、Komodo 调用或
+  `docker compose`。Flip 这类破坏性变更（`PROTOCOL_VERSION` / `RUNTIME_STATE_GENERATION` 递增）
+  不会因为合并到 main 或推 Tag 就上线；镜像只是「就绪」，切换时机由运维在维护窗口手动决定，
+  步骤见[部署文档](deployment.md)的「Flip 破坏性发布操作步骤」。
+- **两条独立 pipeline**：`app-images` 与 `mumble-gateway-image` 并发执行，语音网关构建失败不会连累应用
+  镜像。语音网关构建时需要访问公共 npm registry（`yarn global add @mumble-web/gateway`），如果 CNB 构建
+  节点网络受限，失败会体现在这条 pipeline 上，不会影响 `server`/`ai-sidecar`/`caddy` 的推送。
+- **语法来源**：按官方
+  [语法手册](https://docs.cnb.cool/zh/build/grammar.md)、
+  [触发规则](https://docs.cnb.cool/zh/build/trigger-rule.md)、
+  [内置环境变量](https://docs.cnb.cool/zh/build/build-in-env.md) 与
+  [Docker 制品库](https://docs.cnb.cool/zh/artifact/docker.md) 编写，并用官方
+  [配置 JSON Schema](https://docs.cnb.cool/conf-schema-zh.json) 做过结构校验。首次在 CNB 上实际运行前，
+  需要在 CNB 侧为仓库开启云原生构建；若平台版本有差异，以运行时的报错为准修正字段。
 
 ## 一次性配置
 

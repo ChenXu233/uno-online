@@ -1,25 +1,98 @@
-import type { Card, Color } from '@uno-online/shared';
+import type { Card, Color, DarkColor, LightColor } from '@uno-online/shared';
 import { unzipSync } from 'fflate';
 
-const COLOR_INDEX: Record<Color, number> = { yellow: 0, red: 1, green: 2, blue: 3 };
+const COLOR_INDEX: Record<LightColor, number> = { yellow: 0, red: 1, green: 2, blue: 3 };
+const DARK_COLOR_INDEX: Record<DarkColor, number> = { orange: 0, pink: 1, teal: 2, purple: 3 };
+
+/** 暗面四色判定：同时把 Color 收窄成 DarkColor，方便取索引 */
+function isDarkColor(color: Color): color is DarkColor {
+  return color in DARK_COLOR_INDEX;
+}
+
+/** Flip 模式下的调色板索引（亮面 0–3 / 暗面 0–3 各自独立） */
+function flipColorIndex(color: Color): number {
+  return isDarkColor(color) ? DARK_COLOR_INDEX[color] : COLOR_INDEX[color];
+}
+
+/** 经典牌面的调色板索引；暗色不会走到这里（已在入口分流到 Flip 索引段） */
+function lightColorIndex(color: Color): number {
+  return isDarkColor(color) ? 0 : COLOR_INDEX[color];
+}
 
 /**
- * Map a card to its image index (0-53) in the resource pack.
+ * UNO Flip 资源包索引段。
+ *
+ * 经典牌面占 0–53；Flip 另起一段避免与旧包冲突：
+ *   亮面 100–153：数字 1-9 各 4 色（36）+ +1（4）+ Skip（4）+ Reverse（4）+ Flip（4）+ Wild + Wild+2
+ *   暗面 200–253：数字 1-9 各 4 色（36）+ +5（4）+ 跳过全体（4）+ Reverse（4）+ Flip（4）+ Wild + 摸到指定色
+ *
+ * 只含 0–53 的旧资源包在 Flip 模式下取不到图，会自动回落到内置矢量渲染。
+ */
+const FLIP_LIGHT_BASE = 100;
+const FLIP_DARK_BASE = 200;
+
+function flipCardIndex(card: Card): number {
+  const isDark = card.color !== null && isDarkColor(card.color);
+  const base = isDark ? FLIP_DARK_BASE : FLIP_LIGHT_BASE;
+  const colorIdx = card.color === null ? 0 : flipColorIndex(card.color);
+
+  switch (card.type) {
+    case 'number':
+      return base + (card.value - 1) * 4 + colorIdx;
+    case 'draw_one':
+    case 'draw_five':
+      return base + 36 + colorIdx;
+    case 'skip':
+    case 'skip_everyone':
+      return base + 40 + colorIdx;
+    case 'reverse':
+      return base + 44 + colorIdx;
+    case 'flip':
+      return base + 48 + colorIdx;
+    case 'wild':
+      return base + 52;
+    case 'wild_draw_two':
+    case 'wild_draw_color':
+      return base + 53;
+    default:
+      return -1;
+  }
+}
+
+/** Flip 专属卡型——出现这些说明当前是 Flip 模式。 */
+const FLIP_ONLY_TYPES = new Set<Card['type']>([
+  'draw_one',
+  'draw_five',
+  'skip_everyone',
+  'flip',
+  'wild_draw_two',
+  'wild_draw_color',
+]);
+
+/**
+ * Map a card to its image index in the resource pack.
+ * 经典 0–53；UNO Flip 见 flipCardIndex。
  */
 function cardToImageIndex(card: Card): number {
+  // 暗色 / Flip 专属卡型 → 走 Flip 索引段
+  if (FLIP_ONLY_TYPES.has(card.type) || (card.color !== null && isDarkColor(card.color))) {
+    return flipCardIndex(card);
+  }
   switch (card.type) {
     case 'draw_two':
-      return COLOR_INDEX[card.color];
+      return lightColorIndex(card.color);
     case 'number':
-      return 4 + (9 - card.value) * 4 + COLOR_INDEX[card.color];
+      return 4 + (9 - card.value) * 4 + lightColorIndex(card.color);
     case 'wild_draw_four':
       return 44;
     case 'wild':
       return 45;
     case 'skip':
-      return 46 + COLOR_INDEX[card.color];
+      return 46 + lightColorIndex(card.color);
     case 'reverse':
-      return 50 + COLOR_INDEX[card.color];
+      return 50 + lightColorIndex(card.color);
+    default:
+      return -1;
   }
 }
 
@@ -43,7 +116,9 @@ export function getCardImage(card: Card): CardImage | null {
 }
 
 /**
- * Load a ZIP buffer containing card images named 0.webp ... 53.webp (or .png/.jpg/.svg).
+ * Load a ZIP buffer containing card images named 0.webp ... 253.webp (or .png/.jpg/.svg).
+ * 0–53 为经典牌面，100–153 / 200–253 为 UNO Flip 亮面 / 暗面预留段（见 flipCardIndex）。
+ * 只含 0–53 的旧资源包照常可用，Flip 模式下降级为内置矢量渲染。
  * Images can be at root level or inside a single subdirectory.
  */
 function loadPackFromZipBuffer(buffer: ArrayBuffer): void {
@@ -63,7 +138,8 @@ function loadPackFromZipBuffer(buffer: ArrayBuffer): void {
     if (!match) continue;
 
     const index = parseInt(match[1], 10);
-    if (index < 0 || index > 53) continue;
+    // 0–53 经典 + 100–253 Flip 预留段；其余编号一律忽略
+    if (index < 0 || index > 253) continue;
 
     const ext = match[2].toLowerCase();
     const mimeMap: Record<string, string> = {

@@ -5,7 +5,7 @@ import {
   AiPluginNotFoundError,
   BuiltInAiPluginMutationError,
   aiProviderRegistry,
-} from '../../src/ai/model-registry.js';
+} from '../../src/ai/remote-registry.js';
 import type { PluginContext } from '../../src/plugin-context.js';
 import { registerAdminRoutes } from '../../src/plugins/core/admin/routes.js';
 

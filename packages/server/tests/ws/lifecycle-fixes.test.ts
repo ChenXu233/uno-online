@@ -35,7 +35,7 @@ import {
 } from '../../src/ws/room-events';
 import { cancelOwnerTransfer, scheduleOwnerTransfer } from '../../src/ws/owner-transfer';
 import type { MumbleIceConfig } from '../../src/config';
-import type { AiProviderSummary } from '../../src/ai/model-registry';
+import type { AiProviderSummary } from '../../src/ai/remote-registry';
 import { makeFakeIo, type FakeSocket } from '../helpers/fake-io';
 import { makeGameState, makePlayer } from '../helpers/test-utils';
 import { DEFAULT_HOUSE_RULES } from '@uno-online/shared';
@@ -425,6 +425,7 @@ describe('restart recovery reconciliation', () => {
       targetScore: 500,
       houseRules: DEFAULT_HOUSE_RULES,
       allowSpectators: true,
+      gameMode: 'classic' as const,
       spectatorMode: 'hidden',
     });
     await takeSeat(kv, roomCode, 0, {
@@ -535,6 +536,7 @@ describe('review-pass regressions', () => {
       targetScore: 500,
       houseRules: DEFAULT_HOUSE_RULES,
       allowSpectators: true,
+      gameMode: 'classic' as const,
       spectatorMode: 'hidden',
     });
     const state = makeGameState({
@@ -546,6 +548,7 @@ describe('review-pass regressions', () => {
         targetScore: 500,
         houseRules: { ...DEFAULT_HOUSE_RULES, blitzTimeLimit: 120 },
         allowSpectators: true,
+        gameMode: 'classic' as const,
         spectatorMode: 'hidden',
       },
     });
@@ -577,6 +580,7 @@ describe('review-pass regressions', () => {
       targetScore: 500,
       houseRules: DEFAULT_HOUSE_RULES,
       allowSpectators: true,
+      gameMode: 'classic' as const,
       spectatorMode: 'hidden',
     });
     const state = makeGameState({
@@ -588,6 +592,7 @@ describe('review-pass regressions', () => {
         targetScore: 500,
         houseRules: { ...DEFAULT_HOUSE_RULES, blitzTimeLimit: 120 },
         allowSpectators: true,
+        gameMode: 'classic' as const,
         spectatorMode: 'hidden',
       },
     });
@@ -625,6 +630,7 @@ describe('review-pass regressions', () => {
       targetScore: 500,
       houseRules: DEFAULT_HOUSE_RULES,
       allowSpectators: true,
+      gameMode: 'classic' as const,
       spectatorMode: 'hidden',
     });
     const session = GameSession.fromState(
@@ -637,6 +643,7 @@ describe('review-pass regressions', () => {
           targetScore: 500,
           houseRules: { ...DEFAULT_HOUSE_RULES, blitzTimeLimit: 120 },
           allowSpectators: true,
+          gameMode: 'classic' as const,
           spectatorMode: 'hidden',
         },
       }),
@@ -956,6 +963,7 @@ describe('terminal-state idempotency and orphan guard', () => {
       targetScore: 500,
       houseRules: DEFAULT_HOUSE_RULES,
       allowSpectators: true,
+      gameMode: 'classic' as const,
       spectatorMode: 'hidden',
     });
     localPersister.markDirty(roomCode, session.getFullState());
@@ -998,6 +1006,7 @@ describe('terminal-state idempotency and orphan guard', () => {
       targetScore: 500,
       houseRules: DEFAULT_HOUSE_RULES,
       allowSpectators: true,
+      gameMode: 'classic' as const,
       spectatorMode: 'hidden',
     });
     localPersister.markDirty(roomCode, session.getFullState());
@@ -1223,6 +1232,7 @@ describe('startup disconnect governance', () => {
       targetScore: 500,
       houseRules: DEFAULT_HOUSE_RULES,
       allowSpectators: true,
+      gameMode: 'classic' as const,
       spectatorMode: 'hidden',
     });
     await takeSeat(restartKv, 'RSET55', 0, {
@@ -1272,6 +1282,7 @@ describe('startup disconnect governance', () => {
       targetScore: 500,
       houseRules: DEFAULT_HOUSE_RULES,
       allowSpectators: true,
+      gameMode: 'classic' as const,
       spectatorMode: 'hidden',
     });
     await takeSeat(restartKv, 'RESTART5', 0, {

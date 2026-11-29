@@ -48,6 +48,17 @@ const houseRuleShape = {
   blindDraw: z.boolean().optional(),
   bombCard: z.boolean().optional(),
   shuffleSeats: z.boolean().optional(),
+  flipStackDrawOne: z.boolean().optional(),
+  flipStackDrawFive: z.boolean().optional(),
+  flipStackWildDraw: z.boolean().optional(),
+  flipEscalateOnly: z.boolean().optional(),
+  flipReverseDeflect: z.boolean().optional(),
+  flipSkipDeflect: z.boolean().optional(),
+  flipWildFlip: z.boolean().optional(),
+  flipKeepColorOnFlip: z.boolean().optional(),
+  flipShowOwnBacks: z.boolean().optional(),
+  flipDrawColorCap: z.number().int().positive().nullable().optional(),
+  flipDarkDoubleScore: z.boolean().optional(),
 } satisfies {
   [Key in keyof HouseRules]: z.ZodType<HouseRules[Key] | undefined>;
 };
@@ -65,6 +76,7 @@ const roomSettingsSchema = {
     .describe('目标分数'),
   allowSpectators: z.boolean().optional().describe('是否允许观战'),
   spectatorMode: z.enum(['full', 'hidden']).optional().describe('观战者看到完整或隐藏手牌'),
+  gameMode: z.enum(['classic', 'flip']).optional().describe('游戏模式：classic 经典 / flip 双面牌'),
   houseRules: houseRulesSchema.optional().describe('要修改的村规字段'),
 } satisfies {
   [Key in keyof McpRoomSettingsInput]-?: z.ZodType<McpRoomSettingsInput[Key]>;

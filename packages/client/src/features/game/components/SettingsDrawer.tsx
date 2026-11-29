@@ -4,14 +4,21 @@ import { getSocket } from '@/shared/socket';
 import { Button } from '@/shared/components/ui/Button';
 import { IconButton } from '@/shared/components/ui/IconButton';
 import { Switch } from '@/shared/components/ui/Switch';
-import { DEFAULT_HOUSE_RULES, HOUSE_RULES_PRESETS, HOUSE_RULE_DEFINITIONS } from '@uno-online/shared';
-import type { HouseRules, HouseRuleDefinition, RoomData } from '@uno-online/shared';
+import {
+  DEFAULT_HOUSE_RULES,
+  FLIP_HOUSE_RULE_DEFINITIONS,
+  FLIP_INCOMPATIBLE_RULES,
+  getHouseRulesPresets,
+  HOUSE_RULE_DEFINITIONS,
+  normalizeHouseRulesForMode,
+} from '@uno-online/shared';
+import type { GameMode, HouseRules, HouseRuleDefinition, RoomData } from '@uno-online/shared';
 import type { RoomSettings } from '@uno-online/shared';
 import { reportSocketError } from '@/shared/report-socket-error';
 
 /* ── House-rule rendering helpers ── */
 
-type SelectRuleKey = 'unoPenaltyCount' | 'handLimit' | 'handRevealThreshold' | 'blitzTimeLimit';
+type SelectRuleKey = 'unoPenaltyCount' | 'handLimit' | 'handRevealThreshold' | 'blitzTimeLimit' | 'flipDrawColorCap';
 type SelectRuleValue = HouseRules[SelectRuleKey];
 
 type RuleDef = HouseRuleDefinition &
@@ -55,6 +62,15 @@ const RULE_EXTRAS: Record<SelectRuleKey, { type: 'select'; options: { value: Sel
       { value: 600, label: '10分钟' },
     ],
   },
+  flipDrawColorCap: {
+    type: 'select',
+    options: [
+      { value: null, label: '不限' },
+      { value: 3, label: '3张' },
+      { value: 5, label: '5张' },
+      { value: 8, label: '8张' },
+    ],
+  },
 };
 
 const RULES: RuleDef[] = HOUSE_RULE_DEFINITIONS.map(definition => {
@@ -62,6 +78,11 @@ const RULES: RuleDef[] = HOUSE_RULE_DEFINITIONS.map(definition => {
   return select
     ? { ...definition, key: definition.key as SelectRuleKey, ...select }
     : { ...definition, type: 'boolean' as const };
+});
+
+const FLIP_RULES: RuleDef[] = FLIP_HOUSE_RULE_DEFINITIONS.map(def => {
+  const select = RULE_EXTRAS[def.key as SelectRuleKey];
+  return select ? { ...def, key: def.key as SelectRuleKey, ...select } : { ...def, type: 'boolean' as const };
 });
 
 /* ── Props ── */
@@ -77,12 +98,14 @@ interface SettingsDrawerProps {
 
 export default function SettingsDrawer({ open, onClose, isOwner, room }: SettingsDrawerProps) {
   const houseRules = room.settings.houseRules;
+  const gameMode: GameMode = room.settings.gameMode === 'flip' ? 'flip' : 'classic';
   const updateSettings = (settings: Partial<RoomSettings>) => {
     getSocket().emit('room:update_settings', settings, reportSocketError);
   };
 
   const applyPreset = (preset: string) => {
-    const presetRules = HOUSE_RULES_PRESETS[preset];
+    // 预设按模式取：Flip 的「派对/疯狂」用 +1/+5 叠加等 Flip 规则，而不是经典的 +2/+4
+    const presetRules = getHouseRulesPresets(gameMode)[preset];
     if (presetRules) {
       const newRules = { ...DEFAULT_HOUSE_RULES, ...presetRules };
       updateSettings({ houseRules: newRules });
@@ -98,6 +121,70 @@ export default function SettingsDrawer({ open, onClose, isOwner, room }: Setting
     const newRules = { ...houseRules, [key]: value };
     updateSettings({ houseRules: newRules });
   };
+
+  const toggleGameMode = () => {
+    const next: GameMode = gameMode === 'flip' ? 'classic' : 'flip';
+    // 目标分跟随模式的官方默认值（Flip 是 500 分），但玩家自定义过就不动
+    const currentTarget = room.settings.targetScore;
+    const targetScore = next === 'flip' ? 500 : 1000;
+    const followsDefault = currentTarget === (next === 'flip' ? 1000 : 500);
+    // 顺带清掉在新模式下无意义的村规，避免留下「看不见却仍开着」的配置
+    const nextRules = normalizeHouseRulesForMode(houseRules, next);
+    updateSettings({
+      gameMode: next,
+      houseRules: nextRules,
+      ...(followsDefault ? { targetScore } : {}),
+    });
+  };
+
+  const renderRules = (rules: RuleDef[]) => (
+    <>
+      {rules.map(rule => {
+        // Flip 模式下不兼容的村规置灰并说明原因，而不是整条隐藏（§6.1）
+        const invalidReason = gameMode === 'flip' ? FLIP_INCOMPATIBLE_RULES[rule.key] : undefined;
+        const disabled = !isOwner || invalidReason !== undefined;
+        return (
+          <div
+            key={rule.key}
+            className={cn(
+              'flex justify-between items-center py-1.5 border-b border-white/5',
+              invalidReason && 'opacity-40',
+            )}
+          >
+            <div className="flex-1">
+              <div className="text-caption">{rule.label}</div>
+              <div className="text-xs text-muted-foreground">{invalidReason ?? rule.description}</div>
+            </div>
+            {rule.type === 'boolean' ? (
+              <Switch
+                size="sm"
+                checked={Boolean(houseRules[rule.key])}
+                onChange={() => toggleRule(rule.key)}
+                disabled={disabled}
+                label={rule.label}
+              />
+            ) : (
+              <select
+                value={String(houseRules[rule.key] ?? 'null')}
+                onChange={e => {
+                  const option = rule.options.find(item => String(item.value ?? 'null') === e.target.value);
+                  if (option) setRuleValue(rule.key, option.value);
+                }}
+                disabled={disabled}
+                className="bg-secondary text-foreground border border-border rounded-xl px-3 py-1.5 text-xs outline-none cursor-pointer"
+              >
+                {rule.options.map(opt => (
+                  <option key={String(opt.value)} value={String(opt.value ?? 'null')}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+        );
+      })}
+    </>
+  );
 
   return (
     <>
@@ -176,6 +263,43 @@ export default function SettingsDrawer({ open, onClose, isOwner, room }: Setting
           {/* Divider */}
           <div className="border-b border-white/5" />
 
+          {/* Game mode */}
+          <section>
+            <h3 className="mb-3 text-sm text-accent font-game">游戏模式</h3>
+            <div className={cn('flex rounded-xl bg-secondary border border-border p-0.5', !isOwner && 'opacity-50')}>
+              {(
+                [
+                  ['classic', '经典 UNO'],
+                  ['flip', 'UNO Flip'],
+                ] as const
+              ).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  onClick={() => isOwner && gameMode !== value && toggleGameMode()}
+                  disabled={!isOwner}
+                  className={cn(
+                    'flex-1 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors',
+                    isOwner ? 'cursor-pointer' : 'cursor-default',
+                    gameMode === value
+                      ? 'bg-accent text-accent-foreground'
+                      : 'text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <p className="mt-2 text-xs text-muted-foreground leading-relaxed">
+              {gameMode === 'flip'
+                ? '双面牌组 · 目标 500 分。打出 Flip 卡整局翻面：亮面是 +1 / Skip / Reverse，暗面是 +5 / 跳过全体 / 摸到指定色。你能看到对手手牌的背面，但看不到自己的。'
+                : '标准 108 张牌组 · 目标 1000 分。'}
+            </p>
+          </section>
+
+          {/* Divider */}
+          <div className="border-b border-white/5" />
+
           {/* House rules section */}
           <section className="flex flex-col flex-1 min-h-0">
             <h3 className="mb-3 text-sm text-accent font-game">村规设置</h3>
@@ -193,42 +317,19 @@ export default function SettingsDrawer({ open, onClose, isOwner, room }: Setting
                 </Button>
               ))}
             </div>
-            <div className="flex-1 min-h-0">
-              {RULES.map(rule => (
-                <div key={rule.key} className="flex justify-between items-center py-1.5 border-b border-white/5">
-                  <div className="flex-1">
-                    <div className="text-caption">{rule.label}</div>
-                    <div className="text-xs text-muted-foreground">{rule.description}</div>
-                  </div>
-                  {rule.type === 'boolean' ? (
-                    <Switch
-                      size="sm"
-                      checked={Boolean(houseRules[rule.key])}
-                      onChange={() => toggleRule(rule.key)}
-                      disabled={!isOwner}
-                      label={rule.label}
-                    />
-                  ) : (
-                    <select
-                      value={String(houseRules[rule.key] ?? 'null')}
-                      onChange={e => {
-                        const option = rule.options.find(item => String(item.value ?? 'null') === e.target.value);
-                        if (option) setRuleValue(rule.key, option.value);
-                      }}
-                      disabled={!isOwner}
-                      className="bg-secondary text-foreground border border-border rounded-xl px-3 py-1.5 text-xs outline-none cursor-pointer"
-                    >
-                      {rule.options?.map(opt => (
-                        <option key={String(opt.value)} value={String(opt.value ?? 'null')}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                </div>
-              ))}
-            </div>
+            {renderRules(RULES)}
           </section>
+
+          {gameMode === 'flip' && (
+            <>
+              <div className="border-b border-white/5" />
+              <section>
+                <h3 className="mb-1 text-sm text-accent font-game">UNO Flip 村规</h3>
+                <p className="mb-3 text-xs text-muted-foreground">仅在 Flip 模式下生效</p>
+                <div className="flex flex-col">{renderRules(FLIP_RULES)}</div>
+              </section>
+            </>
+          )}
         </div>
       </div>
     </>
