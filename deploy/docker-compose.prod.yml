@@ -1,0 +1,103 @@
+# =============================================================================
+# UNO Online 生产部署（服务器侧）
+#
+# 由 CNB 流水线自动同步到 $REMOTE_DIR/docker-compose.yml（默认 /opt/uno-online），
+# 不需要手工维护；改了这里就等于改了服务器上的那份。
+#
+# 与根目录 docker-compose.yml 的区别：
+#   * 只起必需的服务：redis + server + caddy。AI sidecar 与语音（mumble /
+#     mumble-gateway）都不部署——客户端会自动降级（AI 菜单为空、语音面板不渲染）
+#   * 镜像来自 CNB 制品库，服务器上不构建（不需要 Node/构建工具链）
+#   * 8200 只绑 127.0.0.1，对外由宿主机 Caddy 反代 + 自动 HTTPS
+#   * Redis 与 SQLite 用命名卷，避免绑定挂载的属主问题
+#
+# 手工操作（在服务器 $REMOTE_DIR 下）：
+#   UNO_IMAGE_TAG=v0.15.0 docker compose up -d     # 回滚到指定版本
+#   docker compose logs -f server                  # 跟踪日志
+#   docker compose ps                              # 状态（含健康检查）
+# =============================================================================
+
+name: uno-online
+
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: uno-redis
+    command: ['redis-server', '--appendonly', 'yes', '--appendfsync', 'everysec']
+    volumes:
+      - uno-redis-data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 128m
+
+  server:
+    image: docker.cnb.cool/chenxu233/uno-online/server:${UNO_IMAGE_TAG:?UNO_IMAGE_TAG must be set}
+    container_name: uno-server
+    depends_on:
+      redis:
+        condition: service_healthy
+    # .env 放非机密配置；.env.secrets 放 JWT_SECRET / GitHub OAuth 等
+    env_file:
+      - .env
+      - .env.secrets
+    environment:
+      PORT: '3001'
+      # 本轮不部署 AI sidecar；地址指向不存在的容器，注册表降级为「无可用引擎」
+      UNO_AI_SIDECAR_URL: http://ai-sidecar:3010
+      NODE_OPTIONS: --max-old-space-size=512
+    volumes:
+      - uno-sqlite:/data
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3001/api/health').then(r => { if (!r.ok) process.exit(1); }).catch(() => process.exit(1));",
+        ]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 20s
+    stop_grace_period: 30s
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+
+  caddy:
+    image: docker.cnb.cool/chenxu233/uno-online/caddy:${UNO_IMAGE_TAG:?UNO_IMAGE_TAG must be set}
+    container_name: uno-caddy
+    depends_on:
+      server:
+        condition: service_healthy
+    environment:
+      DOMAIN: ${UNO_DOMAIN:-uno.game.chenxu233.cn}
+      CADDY_SITE_ADDRESS: ':80'
+      NODE_OPTIONS: --max-old-space-size=128
+    # 只绑回环，公网入口是宿主机 Caddy（/etc/caddy/Caddyfile 里的同名站点）
+    ports:
+      - '127.0.0.1:8200:80'
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -q -O /dev/null http://127.0.0.1:2019/config/ || exit 1']
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 128m
+
+volumes:
+  uno-redis-data:
+  uno-sqlite:

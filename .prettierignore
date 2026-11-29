@@ -7,3 +7,6 @@ packages/server/src/voice/generated/
 packages/server/src/voice/MumbleServer.ice
 pnpm-lock.yaml
 *.tsbuildinfo
+
+# 没有可用的 shell parser
+deploy/ci/*.sh

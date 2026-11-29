@@ -51,13 +51,13 @@ workflow 不直接部署”不等于“生产永远需要手工部署”：兼�
 仓库根目录的 `.cnb.yml` 是 [CNB（cnb.cool）](https://docs.cnb.cool/zh/build/configuration.md) 云原生构建
 的配置，负责国内镜像构建。它和 GitHub Actions 的分工是：
 
-| 能力                                      | GitHub Actions      | CNB                        |
-| ----------------------------------------- | ------------------- | -------------------------- |
-| 代码校验、类型检查、全仓测试              | 是（`ci.yml`）      | 否                         |
-| MCP npm 发布（OIDC）                      | 是（`release.yml`） | 否                         |
-| Docker Hub 镜像 `djkcyl/uno-online-*`     | 是（`release.yml`） | 否                         |
-| 国内制品库镜像 `docker.cnb.cool/<slug>/*` | 否                  | 是（`.cnb.yml`）           |
-| 直接部署生产                              | 否                  | 是（可选，需配置部署密钥） |
+| 能力                                      | GitHub Actions      | CNB                           |
+| ----------------------------------------- | ------------------- | ----------------------------- |
+| 代码校验、类型检查、全仓测试              | 是（`ci.yml`）      | 否                            |
+| MCP npm 发布（OIDC）                      | 是（`release.yml`） | 否                            |
+| Docker Hub 镜像 `djkcyl/uno-online-*`     | 是（`release.yml`） | 否                            |
+| 国内制品库镜像 `docker.cnb.cool/<slug>/*` | 否                  | 是（`.cnb.yml`）              |
+| 直接部署生产                              | 否                  | 是（`v*` Tag → `deploy` job） |
 
 - **触发与 Tag**：`main` 分支 push 构建并推送 `server`、`ai-sidecar`、`caddy`、`mumble-gateway`
   四个镜像，只打 `main` 与 `sha-<提交>` Tag，刻意不动 `latest`/`beta`；`v*` Tag push 才打精确版本
@@ -68,9 +68,9 @@ workflow 不直接部署”不等于“生产永远需要手工部署”：兼�
   因此不需要任何仓库 Secret（零密钥配置），也不依赖 Docker Hub 代理。
 - **补上 `mumble-gateway`**：`docker-compose.yml` 引用了 `djkcyl/uno-online-mumble-gateway`，
   但 `release.yml` 只构建 `server` 与 `caddy`。CNB 侧用 `mumble.Dockerfile` 把它补上。
-- **部署只在 Tag 上、且是可选的**：`main` push 只构建与推送镜像，不碰生产；`v*` Tag push 在镜像
-  推送完成后，会在同一条 pipeline 里追加一个 `deploy-production` stage 去目标服务器滚动更新。
-  该 stage 在未配置部署密钥时**打印提示并正常跳过**，所以默认状态下推 Tag 依然不会上线。
+- **部署只在 Tag 上**：`main` push 只构建与推送镜像，不碰生产；`v*` Tag push 在镜像推送完成后，
+  由同一条 pipeline 里的 `deploy` job 部署到腾讯云服务器。做法与
+  [ChenXu233/yoyo](https://cnb.cool/ChenXu233/yoyo) 一致：连接信息放私有密钥仓库，部署脚本随仓库走。
   具体配置与安全约束见下一节。
 - **两条独立 pipeline**：`app-images` 与 `mumble-gateway-image` 并发执行，语音网关构建失败不会连累应用
   镜像。语音网关构建时需要访问公共 npm registry（`yarn global add @mumble-web/gateway`），如果 CNB 构建
@@ -85,50 +85,56 @@ workflow 不直接部署”不等于“生产永远需要手工部署”：兼�
 
 ### CNB 自动部署（Tag → 生产）
 
-`v*` Tag push 的 `app-images` pipeline 在 `build-and-push` 之后追加 `deploy-production`：
-镜像推完才 SSH 到目标服务器，用叠加了 [`docker-compose.cnb.yml`](../docker-compose.cnb.yml) 的
-Compose 滚动更新 `server` / `caddy`（`ai-sidecar` 仅在它本来就在运行时才一起更新）。
-同一条 pipeline 内 stage 串行，因此不存在「镜像还没推完就开始部署」的竞态。
+`v*` Tag push 的 `app-images` pipeline 在 `build-and-push` 之后是 `deploy` job：
+SSH 到腾讯云服务器，同步 compose 与远程脚本，拉镜像、滚动更新 `server` / `caddy`，
+等健康检查通过才算成功（失败自动回滚到上一版并让流水线红灯）。
 
-**如何启用**：在 CNB 仓库页 `设置` → `云原生构建` → `环境变量` 添加下面四项，建议勾选保密
-（值不会出现在构建日志里）：
+结构与 [ChenXu233/yoyo](https://cnb.cool/ChenXu233/yoyo) 保持一致：
 
-| 变量             | 必填 | 说明                                                            |
-| ---------------- | ---- | --------------------------------------------------------------- |
-| `DEPLOY_SSH_KEY` | 是   | 部署私钥，OpenSSH 文本格式（含 `BEGIN`/`END` 行），多行原样粘贴 |
-| `DEPLOY_HOST`    | 是   | 目标服务器地址                                                  |
-| `DEPLOY_USER`    | 否   | SSH 用户，默认 `ubuntu`；必须能执行 `docker compose`            |
-| `DEPLOY_PATH`    | 否   | Compose 目录，默认 `/etc/komodo/stacks/uno-online`              |
+| 文件                                                                  | 作用                                                        |
+| --------------------------------------------------------------------- | ----------------------------------------------------------- |
+| [`deploy/ci/deploy.sh`](../deploy/ci/deploy.sh)                       | 流水线侧：写 SSH 凭据 → `scp` 部署文件 → 触发远程部署       |
+| [`deploy/ci/remote-deploy.sh`](../deploy/ci/remote-deploy.sh)         | 服务器侧：拉镜像 → 重建容器 → 等健康检查 → 失败回滚         |
+| [`deploy/docker-compose.prod.yml`](../deploy/docker-compose.prod.yml) | 生产 compose，由流水线同步成服务器上的 `docker-compose.yml` |
+| [`deploy/env/secrets.example.yml`](../deploy/env/secrets.example.yml) | 密钥仓库文件模板（SSH 连接信息）                            |
 
-对应公钥加入目标服务器该用户的 `~/.ssh/authorized_keys`。本机 `~/.ssh/cnb_deploy.pub`
-是为此准备的密钥对（注释 `cnb-deploy`），私钥 `~/.ssh/cnb_deploy` 即 `DEPLOY_SSH_KEY` 的值。
+**如何启用**：在 CNB 的私有密钥仓库 `ChenXu233/secrets` 里新建 `uno-deploy.yml`，
+内容照 [`deploy/env/secrets.example.yml`](../deploy/env/secrets.example.yml) 填：
 
-启用前必须先在目标服务器上验证一次手动流程（目录里要有 `.env`、`.env.secrets` 与
-`docker-compose.yml`）：
+| 变量              | 必填 | 说明                                                       |
+| ----------------- | ---- | ---------------------------------------------------------- |
+| `SSH_HOST`        | 是   | 服务器地址，当前为 `124.221.75.145`                        |
+| `SSH_USER`        | 是   | SSH 用户，当前为 `ubuntu`（需在 docker 组）                |
+| `SSH_PORT`        | 否   | 默认 `22`                                                  |
+| `SSH_PRIVATE_KEY` | 是   | 部署私钥整段（含 `BEGIN`/`END` 行）                        |
+| `SSH_KNOWN_HOSTS` | 否   | 配了就启用 `StrictHostKeyChecking=yes`；不配则首次自动接受 |
 
-```bash
-cd /etc/komodo/stacks/uno-online
-UNO_IMAGE_TAG=v0.15.0 docker compose --env-file .env --env-file .env.secrets \
-  -f docker-compose.yml -f docker-compose.cnb.yml pull server caddy
-UNO_IMAGE_TAG=v0.15.0 docker compose --env-file .env --env-file .env.secrets \
-  -f docker-compose.yml -f docker-compose.cnb.yml up -d --no-deps --wait server caddy
-```
+对应公钥加入该用户 `~/.ssh/authorized_keys`。`.cnb.yml` 里 `imports` 的地址必须与文件名
+完全一致：`https://cnb.cool/ChenXu233/secrets/-/blob/main/uno-deploy.yml`。
 
-**部署 stage 的行为**：
+**服务器侧的一次性准备**（部署目录 `/opt/uno-online`，由 `.cnb.yml` 的 `REMOTE_DIR` 控制）：
 
-- 覆盖文件 `docker-compose.cnb.yml` 每次从仓库上传到目标目录，保证服务器上的 Compose 与仓库一致；
-  它只覆盖 `image`，不改动 `docker-compose.yml` 里 Komodo 跟随 Docker Hub 的通道。
-- 成功后把 Tag 写进目标目录的 `.last-deployed-tag`；失败时自动用上一个 Tag 重新 `up` 回滚，
-  并把 pipeline 标红（不会静默成功）。
-- CNB 制品库对公开仓库颁发**匿名 pull token**，目标服务器拉取镜像不需要 `docker login`。
-- `mumble-gateway` 不在自动部署范围内（与 Komodo 自动更新忽略列表保持一致）。
-- 预发布 Tag 默认**不部署**（`DEPLOY_INCLUDE_PRERELEASE: 'false'`）；要让 `*-beta.N` 也推生产，
-  把它改成 `'true'`。
+- 装好 Docker 与 Compose v2，`ubuntu` 在 `docker` 组里
+- 目录里要有 `.env`（非机密）与 `.env.secrets`（`JWT_SECRET` 等）；
+  两者缺失时 `remote-deploy.sh` 会在首次部署时生成
+- 公网入口由宿主机 Caddy 负责：`/etc/caddy/Caddyfile` 里的 `uno.game.chenxu233.cn`
+  反代到 `127.0.0.1:8200`（容器里只绑回环端口）
+
+**部署 job 的行为**：
+
+- `imports` 挂在 Job 级，所以密钥文件缺失只会让 `deploy` 这一步失败，镜像构建照常完成
+- 只更新 `server` / `caddy`；`redis` 若未启动会一并拉起。AI sidecar 与语音
+  （`mumble` / `mumble-gateway`）不在部署范围，客户端自动降级（AI 菜单为空、语音面板不渲染）
+- 部署完成后轮询 `http://127.0.0.1:8200/api/health`，通过才算成功
+- 新容器起不来时自动回滚到上一版镜像，并把流水线标红（不会静默成功）
+- CNB 制品库对公开仓库颁发匿名 pull token，服务器拉镜像不需要 `docker login`
+- 每个 `v*` Tag 都会部署，**包括 `*-beta.N` 预发布**
 
 **风险提示（务必先读）**：Tag 一旦推送就会自动上线，而本仓库的发布并不总是兼容的。
 `RUNTIME_STATE_GENERATION` 或 `PROTOCOL_VERSION` 递增的破坏性发布会**清空 Redis 运行时状态、
-踢掉所有活跃房间**。这类版本要么临时删掉 `DEPLOY_SSH_KEY` 让 stage 跳过、走维护窗口手动部署，
-要么在 Tag 前先按[部署文档](deployment.md)排空房间。不要把它当成"打了 Tag 就一定安全"。
+踢掉所有活跃房间**。这类版本要先把密钥仓库里的 `uno-deploy.yml` 临时改名为别的（或删掉
+`SSH_HOST`），让 `deploy` job 失败跳过，走维护窗口手动部署——详见
+[部署文档](deployment.md) 的破坏性发布步骤。不要把它当成"打了 Tag 就一定安全"。
 
 ## 一次性配置
 

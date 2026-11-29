@@ -125,96 +125,24 @@ main:
             done
 
         # ------------------------------------------------------------------
-        # 自动部署：仅稳定版 Tag 会推生产，且必须显式配置密钥后才会生效。
-        # 与上一 stage 同属一条 pipeline，因此天然串行：镜像推完才会部署。
+        # 自动部署到腾讯云（对齐 ChenXu233/yoyo 的做法）
         #
-        # 需要配置的环境变量（仓库 设置 → 云原生构建 → 环境变量，
-        # 建议勾选「保密」，值不会出现在日志里）：
-        #   DEPLOY_SSH_KEY  部署私钥（OPENSSH 格式，含 BEGIN/END 行）
-        #   DEPLOY_HOST     目标服务器地址
-        #   DEPLOY_USER     SSH 用户（默认 ubuntu，需有 docker 权限）
-        #   DEPLOY_PATH     compose 目录（默认 /etc/komodo/stacks/uno-online）
-        # 未配置 DEPLOY_SSH_KEY / DEPLOY_HOST 时本 stage 打印提示并正常跳过，
-        # 不会让 Tag 构建失败。
+        # 连接信息放在【私有密钥仓库】ChenXu233/secrets 的 uno-deploy.yml，
+        # 模板见 deploy/env/secrets.example.yml：
+        #   SSH_HOST / SSH_USER / SSH_PORT / SSH_PRIVATE_KEY [/ SSH_KNOWN_HOSTS]
+        # imports 挂在 Job 级，所以密钥文件缺失只会让这一步失败，不影响镜像构建。
         # ------------------------------------------------------------------
-        - name: deploy-production
+        - name: deploy
           image: alpine:3.20
+          imports:
+            - https://cnb.cool/ChenXu233/secrets/-/blob/main/uno-deploy.yml
           env:
-            # 默认不把 -beta.* 之类的预发布推上生产；需要时改成 true。
-            DEPLOY_INCLUDE_PRERELEASE: 'false'
-          script: |
-            set -eu
-
-            if [ -z "${DEPLOY_SSH_KEY:-}" ] || [ -z "${DEPLOY_HOST:-}" ]; then
-              echo "== 跳过自动部署：未配置 DEPLOY_SSH_KEY / DEPLOY_HOST =="
-              echo "   在 仓库设置 → 云原生构建 → 环境变量 配置后自动生效"
-              exit 0
-            fi
-
-            tag="$CNB_BRANCH"
-            case "$tag" in
-              *-*)
-                if [ "${DEPLOY_INCLUDE_PRERELEASE:-false}" != "true" ]; then
-                  echo "== 跳过自动部署：$tag 是预发布版本（DEPLOY_INCLUDE_PRERELEASE=false）=="
-                  exit 0
-                fi
-                ;;
-            esac
-
-            apk add --no-cache openssh-client >/dev/null
-            mkdir -p "$HOME/.ssh"
-            chmod 700 "$HOME/.ssh"
-            printf '%s\n' "$DEPLOY_SSH_KEY" > "$HOME/.ssh/deploy_key"
-            chmod 600 "$HOME/.ssh/deploy_key"
-
-            target="${DEPLOY_USER:-ubuntu}@${DEPLOY_HOST}"
-            remote_path="${DEPLOY_PATH:-/etc/komodo/stacks/uno-online}"
-            # 注意：双引号内的 ~ 不会展开，必须用 $HOME
-            ssh_opts="-i $HOME/.ssh/deploy_key -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20"
-
-            echo "== 部署 $tag 到 $target:$remote_path =="
-
-            # 把 CNB 镜像 override 一起送上去，保证服务器上的 compose 与仓库一致
-            ssh $ssh_opts "$target" "cat > '$remote_path/docker-compose.cnb.yml'" < docker-compose.cnb.yml
-
-            ssh $ssh_opts "$target" "UNO_IMAGE_TAG='$tag' DEPLOY_PATH='$remote_path' bash -s" <<'REMOTE'
-            set -euo pipefail
-            cd "$DEPLOY_PATH"
-
-            dc() {
-              docker compose --env-file .env --env-file .env.secrets \
-                -f docker-compose.yml -f docker-compose.cnb.yml "$@"
-            }
-
-            prev="$(cat .last-deployed-tag 2>/dev/null || true)"
-            echo "线上当前: ${prev:-<未知>} -> 目标: $UNO_IMAGE_TAG"
-
-            # 注意：调用点是 `if ! deploy ...`，该上下文会抑制 set -e，
-            # 所以每一步必须显式 || return 1，否则失败的 pull 会被后面的 up 掩盖。
-            deploy() {
-              export UNO_IMAGE_TAG="$1"
-              dc pull server caddy || return 1
-              # ai-sidecar 是可选服务（profile ai）：只在已经在跑的时候滚动更新，
-              # 避免把"本来没部署 AI"的机器意外拉起一个 sidecar。
-              if docker ps --format '{{.Names}}' | grep -q ai-sidecar; then
-                dc --profile ai pull ai-sidecar || return 1
-                dc --profile ai up -d --no-deps --wait ai-sidecar || return 1
-              fi
-              dc up -d --no-deps --wait server || return 1
-              dc up -d --no-deps --wait caddy || return 1
-            }
-
-            if ! deploy "$UNO_IMAGE_TAG"; then
-              if [ -n "$prev" ] && [ "$prev" != "$UNO_IMAGE_TAG" ]; then
-                echo "!! 部署失败，回滚到 $prev"
-                deploy "$prev" || echo "!! 回滚也失败了，需要人工介入"
-              fi
-              exit 1
-            fi
-
-            echo "$UNO_IMAGE_TAG" > .last-deployed-tag
-            echo "== 部署完成：$UNO_IMAGE_TAG =="
-            REMOTE
+            IMAGE_REPO: ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}
+            REMOTE_DIR: /opt/uno-online
+            APP_DOMAIN: uno.game.chenxu233.cn
+          script:
+            - apk add --no-cache openssh-client
+            - sh deploy/ci/deploy.sh
 
     - name: mumble-gateway-image
       services:

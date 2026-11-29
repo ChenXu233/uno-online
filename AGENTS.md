@@ -232,7 +232,9 @@ docker build -f mumble.Dockerfile -t djkcyl/uno-online-mumble-gateway:latest .
 RL 机器人退回公平规则机器人），部署形态与变量见[部署文档](docs/deployment.md)。
 
 国内镜像流水线是仓库根目录的 `.cnb.yml`：构建并推送到 CNB（cnb.cool）自带制品库 `docker.cnb.cool`，
-不依赖 Docker Hub 代理，凭据由流水线自动注入（零密钥配置）。它只负责构建与推送，不部署生产；
+不依赖 Docker Hub 代理，凭据由流水线自动注入（零密钥配置）。`main` push 只构建与推送；
+`v*` Tag push 会在镜像推送后由 `deploy` job 部署到腾讯云服务器（做法对齐 ChenXu233/yoyo：
+连接信息放私有密钥仓库 `ChenXu233/secrets` 的 `uno-deploy.yml`，部署脚本在 `deploy/ci/`）；
 与 GitHub Actions 的分工见[CI 与自动发版](docs/ci-release.md)。
 
 ### 生产约束
