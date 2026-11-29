@@ -49,6 +49,14 @@ if [ ! -f .env.secrets ]; then
   unset secret
 fi
 
+# ai-sidecar 与 server 必须用同一个令牌；缺失时本地生成，不经过流水线
+if ! grep -q '^UNO_AI_SIDECAR_TOKEN=' .env.secrets 2>/dev/null; then
+  log "生成 UNO_AI_SIDECAR_TOKEN（ai-sidecar 与 server 共用）"
+  tok="$(openssl rand -hex 32 2>/dev/null || dd if=/dev/urandom bs=32 count=1 2>/dev/null | od -An -tx1 | tr -d ' \n')"
+  ( umask 077; printf 'UNO_AI_SIDECAR_TOKEN=%s\n' "$tok" >> .env.secrets )
+  unset tok
+fi
+
 export UNO_IMAGE_TAG
 
 # ---- 记录当前镜像：新版本起不来时自动回滚 ----
@@ -62,11 +70,11 @@ rollback() {
   prev_tag="${PREV_IMAGE##*:}"
   if [ "$prev_tag" = "$PREV_IMAGE" ]; then prev_tag=latest; fi
   log "回滚到 $UNO_IMAGE:$prev_tag"
-  UNO_IMAGE_TAG="$prev_tag" docker compose up -d server caddy || true
+  UNO_IMAGE_TAG="$prev_tag" docker compose up -d ai-sidecar server caddy || true
 }
 
 log "拉取镜像 $UNO_IMAGE:$UNO_IMAGE_TAG"
-if ! docker compose pull server caddy; then
+if ! docker compose pull server caddy ai-sidecar; then
   cat >&2 <<'HINT'
 
 !! 拉取镜像失败，常见原因：
@@ -83,6 +91,14 @@ docker compose up -d redis
 # ---- 替换容器（在线更新）----
 # 旧 server 收到 SIGTERM 后把终态写回 Redis 再退出；新容器启动时读回房间继续对局，
 # stop_grace_period=30s 保证这个窗口。--wait 用健康检查判定就绪，起不来就回滚。
+log "更新 ai-sidecar（RL 推理，首次启动要加载 ONNX 会话）"
+if ! docker compose up -d --no-deps --wait --wait-timeout 180 ai-sidecar; then
+  printf '!! ai-sidecar 未能就绪\n' >&2
+  docker compose logs --tail 60 ai-sidecar >&2 || true
+  rollback
+  die "部署失败：ai-sidecar 未就绪"
+fi
+
 log "更新 server（等待健康检查，最多 ${HEALTH_TIMEOUT}s）"
 if ! docker compose up -d --no-deps --wait --wait-timeout "$HEALTH_TIMEOUT" server; then
   printf '!! server 未能在 %ss 内就绪\n' "$HEALTH_TIMEOUT" >&2

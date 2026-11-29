@@ -115,16 +115,19 @@ SSH 到腾讯云服务器，同步 compose 与远程脚本，拉镜像、滚动�
 **服务器侧的一次性准备**（部署目录 `/opt/uno-online`，由 `.cnb.yml` 的 `REMOTE_DIR` 控制）：
 
 - 装好 Docker 与 Compose v2，`ubuntu` 在 `docker` 组里
-- 目录里要有 `.env`（非机密）与 `.env.secrets`（`JWT_SECRET` 等）；
-  两者缺失时 `remote-deploy.sh` 会在首次部署时生成
+- 目录里要有 `.env`（非机密）与 `.env.secrets`（`JWT_SECRET`、
+  `UNO_AI_SIDECAR_TOKEN` 等）；两者缺失或在缺少对应变量时，`remote-deploy.sh` 会在首次
+  部署时生成。`UNO_AI_SIDECAR_TOKEN` 由服务器本地生成，server 与 ai-sidecar 共用同一个文件，
+  不会经过流水线
 - 公网入口由宿主机 Caddy 负责：`/etc/caddy/Caddyfile` 里的 `uno.game.chenxu233.cn`
   反代到 `127.0.0.1:8200`（容器里只绑回环端口）
 
 **部署 job 的行为**：
 
 - `imports` 挂在 Job 级，所以密钥文件缺失只会让 `deploy` 这一步失败，镜像构建照常完成
-- 只更新 `server` / `caddy`；`redis` 若未启动会一并拉起。AI sidecar 与语音
-  （`mumble` / `mumble-gateway`）不在部署范围，客户端自动降级（AI 菜单为空、语音面板不渲染）
+- 更新 `ai-sidecar` / `server` / `caddy`；`redis` 若未启动会一并拉起。语音
+  （`mumble` / `mumble-gateway`）不在部署范围，客户端不渲染语音入口。`ai-sidecar` 起不来时
+  部署失败并回滚，游戏服本身不依赖它
 - 部署完成后轮询 `http://127.0.0.1:8200/api/health`，通过才算成功
 - 新容器起不来时自动回滚到上一版镜像，并把流水线标红（不会静默成功）
 - CNB 制品库对公开仓库颁发匿名 pull token，服务器拉镜像不需要 `docker login`

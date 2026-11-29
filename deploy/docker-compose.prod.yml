@@ -5,8 +5,8 @@
 # 不需要手工维护；改了这里就等于改了服务器上的那份。
 #
 # 与根目录 docker-compose.yml 的区别：
-#   * 只起必需的服务：redis + server + caddy。AI sidecar 与语音（mumble /
-#     mumble-gateway）都不部署——客户端会自动降级（AI 菜单为空、语音面板不渲染）
+#   * 服务：redis + server + caddy + ai-sidecar（RL 推理）。语音
+#     （mumble / mumble-gateway）不部署，客户端自动隐藏语音入口
 #   * 镜像来自 CNB 制品库，服务器上不构建（不需要 Node/构建工具链）
 #   * 8200 只绑 127.0.0.1，对外由宿主机 Caddy 反代 + 自动 HTTPS
 #   * Redis 与 SQLite 用命名卷，避免绑定挂载的属主问题
@@ -73,6 +73,48 @@ services:
         limits:
           memory: 512m
 
+  # ---------------------------------------------------------------------------
+  # RL 推理 sidecar：内置 ONNX 模型，纯内网服务，不发布宿主机端口。
+  # 只由 server 通过 http://ai-sidecar:3010 访问，令牌两侧必须一致。
+  # 起不来或未部署时 server 照常运行，AI 机器人退回公平规则策略。
+  # ---------------------------------------------------------------------------
+  ai-sidecar:
+    image: docker.cnb.cool/chenxu233/uno-online/ai-sidecar:${UNO_IMAGE_TAG:?UNO_IMAGE_TAG must be set}
+    container_name: uno-ai-sidecar
+    # 令牌与 server 来自同一个 .env.secrets，两侧不可能不一致。
+    # 注意：不能用 environment: ${UNO_AI_SIDECAR_TOKEN}，那个只从 .env 插值，
+    # 拿不到 .env.secrets，会变成空令牌导致 sidecar 拒绝启动。
+    env_file:
+      - .env.secrets
+    environment:
+      UNO_AI_SIDECAR_PORT: '3010'
+      UNO_AI_PLUGINS_DIR: /ai/plugins
+      UNO_AI_PLUGIN_SETTINGS_FILE: /ai/state/settings.json
+      UNO_RL_ONNX_EP: ${UNO_RL_ONNX_EP:-cpu}
+      NODE_OPTIONS: --max-old-space-size=512
+    volumes:
+      - uno-ai-plugins:/ai/plugins:ro
+      - uno-ai-plugin-state:/ai/state
+    healthcheck:
+      # /healthz 不需要令牌；start_period 放宽到 30s，因为启动时要加载 ONNX 会话
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3010/healthz').then(r => { if (!r.ok) process.exit(1); }).catch(() => process.exit(1));",
+        ]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 30s
+    stop_grace_period: 30s
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+
   caddy:
     image: docker.cnb.cool/chenxu233/uno-online/caddy:${UNO_IMAGE_TAG:?UNO_IMAGE_TAG must be set}
     container_name: uno-caddy
@@ -101,3 +143,5 @@ services:
 volumes:
   uno-redis-data:
   uno-sqlite:
+  uno-ai-plugins:
+  uno-ai-plugin-state:
