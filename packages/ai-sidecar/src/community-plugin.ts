@@ -83,6 +83,19 @@ function compileStrategy(source: string, entry: string): string {
   }
 }
 
+/**
+ * 插件**加载期**的一次性脚本执行预算（创建 vm 上下文、跑 module bootstrap、
+ * 执行转译后的 strategy 入口、读取 default 导出）。
+ *
+ * 这三步只在 sidecar 启动/注册插件时发生一次，与游戏无关，因此给足余量：
+ * 之前用 100ms / 250ms，在 CI 慢机器或本机满载时会把完全正常的插件误判成
+ * 「Script execution timed out」并静默丢弃（表现为该 provider 不存在）。
+ * 恶意插件仍有两道兜底：入口源码体积上限（MAX_COMMUNITY_STRATEGY_BYTES）
+ * 与决策期的 deadline 超时（remainingStrategyTimeout）。
+ */
+const PLUGIN_LOAD_BOOTSTRAP_TIMEOUT_MS = 2_000;
+const PLUGIN_LOAD_ENTRY_TIMEOUT_MS = 5_000;
+
 function createStrategyContext(compiledSource: string, pluginId: string, usesOnnx: boolean): Context {
   const context = createContext(
     {},
@@ -98,8 +111,10 @@ function createStrategyContext(compiledSource: string, pluginId: string, usesOnn
     globalThis.exports = globalThis.module.exports;
   `,
     { filename: `${pluginId}/module-bootstrap.js` },
-  ).runInContext(context, { timeout: 100 });
-  new Script(compiledSource, { filename: `${pluginId}/strategy.js` }).runInContext(context, { timeout: 250 });
+  ).runInContext(context, { timeout: PLUGIN_LOAD_BOOTSTRAP_TIMEOUT_MS });
+  new Script(compiledSource, { filename: `${pluginId}/strategy.js` }).runInContext(context, {
+    timeout: PLUGIN_LOAD_ENTRY_TIMEOUT_MS,
+  });
   const onnxContract = usesOnnx
     ? `
       if (typeof globalThis.__strategy.prepareOnnx !== 'function') {
@@ -129,7 +144,7 @@ function createStrategyContext(compiledSource: string, pluginId: string, usesOnn
     delete globalThis.exports;
   `,
     { filename: `${pluginId}/bootstrap.js` },
-  ).runInContext(context, { timeout: 100 });
+  ).runInContext(context, { timeout: PLUGIN_LOAD_BOOTSTRAP_TIMEOUT_MS });
   return context;
 }
 
