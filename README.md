@@ -5,12 +5,17 @@
 <h1 align="center">UNO Online</h1>
 
 <p align="center">
-  <a href="https://github.com/letsuno/uno-online"><img src="https://img.shields.io/github/license/letsuno/uno-online" alt="License" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue.svg" alt="License" /></a>
+  <a href="https://cnb.cool/ChenXu233/uno-online"><img src="https://img.shields.io/badge/source-cnb.cool-1f6feb.svg" alt="Source" /></a>
 </p>
 
 <p align="center"><a href="README.en.md">English</a></p>
 
 基于 Web 技术栈的多人在线 UNO，对局实时同步，支持语音、观战、可配置村规，以及让 AI 客户端参与游戏的 MCP 服务端。
+
+> 本仓库是 [UNO Online](https://github.com/letsuno/uno-online) 的 fork，源码托管在
+> [cnb.cool/ChenXu233/uno-online](https://cnb.cool/ChenXu233/uno-online)，以 AGPL-3.0 分发。
+> 原作者与修改范围见 [NOTICE](NOTICE)。
 
 ## 主要功能
 
@@ -52,7 +57,7 @@ packages/
 - pnpm 10+
 
 ```bash
-git clone https://github.com/letsuno/uno-online.git
+git clone https://cnb.cool/ChenXu233/uno-online.git
 cd uno-online
 corepack enable && corepack prepare pnpm@10.11.0 --activate
 pnpm install
@@ -93,6 +98,10 @@ pnpm --filter client exec tsc --noEmit
 
 环境变量以 `.env.example` 为准。HTTP API 统一挂载在 `/api` 下；路由和 Socket.IO 事件见通信协议文档。
 
-## 许可证
+## 许可证与署名
 
-[AGPL-3.0](LICENSE)
+本项目以 [AGPL-3.0](LICENSE) 分发，原始项目与作者是 [letsuno/uno-online](https://github.com/letsuno/uno-online)
+（作者 A60 及项目贡献者）。本仓库是它的 fork，修改范围与源码获取方式见 [NOTICE](NOTICE)。
+
+如果你把本项目部署成对外服务，请按下方的「代码仓库」保持一致地提供对应源码入口 —— 客户端大厅右下角的
+「CNB」按钮即指向本仓库，符合 AGPL-3.0 第 13 条的要求。

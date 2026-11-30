@@ -909,4 +909,4 @@ Wild+2         → 橙4 · 橙7 · 粉2 · 紫9
 - [UNO Flip Rules — UltraBoardGames](https://www.ultraboardgames.com/uno/flip-game-rules.php)
 - [UNO Flip! — Wikipedia](https://en.wikipedia.org/wiki/Uno_Flip!)
 - [UNO Flip! card list — BoardGameGeek](https://boardgamegeek.com/thread/2731732/uno-flip-card-list) — 112 张双面固定配对表的来源，见[附录 A](#附录-a112-张双面配对表)
-- 本项目：[村规扩展指南](house-rules-extension-guide.md)、[前端开发规范](frontend-development-guide.md)、[后端开发规范](backend-development-guide.md)
+- 本项目：[村规扩展指南](house-rules-extension-guide.md)、[AGENTS.md](../AGENTS.md)（通用开发约束）

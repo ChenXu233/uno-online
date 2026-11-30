@@ -14,6 +14,13 @@ pnpm monorepo，共七个包：
 - `packages/mcp` — MCP 服务端；通过 API Key 连接游戏 Socket.IO 服务
 - `packages/e2e` — Playwright Core 驱动的本地 E2E 脚手架；包含 smoke、lifecycle、human 和 visual 场景
 
+## 分发与署名
+
+本仓库是 [letsuno/uno-online](https://github.com/letsuno/uno-online) 的 fork，以 AGPL-3.0 分发，分发仓库是
+[cnb.cool/ChenXu233/uno-online](https://cnb.cool/ChenXu233/uno-online)。上游作者、修改范围与源码获取方式写在
+根目录 `NOTICE`；README 与客户端大厅的源码入口必须指向本 fork 仓库，不要改回上游链接。`docs/ci-release.md`
+描述的是上游 GitHub 发布体系，本 fork 只跑 CNB 流水线。
+
 ## 文档与事实来源
 
 通用开发约束以本文件为准。领域文档如下：

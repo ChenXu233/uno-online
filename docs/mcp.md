@@ -22,7 +22,7 @@ UNO Online 提供 MCP (Model Context Protocol) 服务端，AI 客户端可以通
 ## 方式二：从本地源码使用
 
 ```bash
-git clone https://github.com/letsuno/uno-online.git ~/uno-online
+git clone https://cnb.cool/ChenXu233/uno-online.git ~/uno-online
 cd ~/uno-online
 pnpm install
 ```

@@ -1,0 +1,30 @@
+UNO Online
+==========
+
+本仓库是 UNO Online 的 fork，原始项目与上游仓库：
+
+  上游项目：UNO Online
+  上游仓库：https://github.com/letsuno/uno-online
+  上游作者：A60 <cyl@cyllive.cn> 及 letsuno/uno-online 的其他贡献者
+  许可证　：GNU Affero General Public License v3.0（见 LICENSE）
+
+本 fork 的分发仓库与对应源码：
+
+  分发仓库：https://cnb.cool/ChenXu233/uno-online
+  维护者　：ChenXu233（春风和煦）
+
+依 AGPL-3.0 的要求，此处明确声明本仓库包含对上游作品的修改，并说明修改范围。
+完整的变更记录见 CHANGELOG.md，与上游的差异可用 git diff 对照 upstream/main 查看。
+
+相对上游的主要修改：
+
+  - 合入 UNO Flip 双面牌模式（房间 gameMode: classic / flip，双面牌数据模型与可见性协议）
+  - 把 AI 推理外置为独立进程 packages/ai-sidecar，游戏服通过 HTTP 远程代理，未部署时退回规则机器人
+  - 语音能力改为运行时可开关（MUMBLE_ICE_ENABLED），未启用时不渲染语音入口、不加载语音模块
+  - Dockerfile 拆分为 server / ai-sidecar / caddy 多个构建 target，压低游戏服镜像与内存占用
+  - 新增 CNB（cnb.cool）国内镜像构建与 Tag 自动部署流水线（.cnb.yml、deploy/ci/）
+
+源码获取：本项目的服务端与前端源码均在本 fork 仓库中完整公开，客户端大厅右下角的
+「CNB」入口指向该仓库，符合 AGPL-3.0 第 13 条对网络交互程序的要求。
+
+上游仓库与本 fork 各自独立维护；上游的 GitHub Actions、npm 发布与 Docker Hub 制品属于上游的发布体系。
