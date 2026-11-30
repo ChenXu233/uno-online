@@ -28,6 +28,15 @@ interface ApiKeyTable {
   lastUsedAt: string | null;
 }
 
+interface UserIdentityTable {
+  provider: string;
+  providerUid: string;
+  userId: string;
+  displayName: string | null;
+  avatarUrl: string | null;
+  createdAt: Generated<string>;
+}
+
 interface PasskeyTable {
   id: string;
   userId: string;
@@ -42,6 +51,7 @@ interface PasskeyTable {
 
 export interface Database {
   users: UserTable;
+  userIdentities: UserIdentityTable;
   apiKeys: ApiKeyTable;
   passkeys: PasskeyTable;
 }
@@ -174,4 +184,46 @@ export async function migrateDb(): Promise<void> {
     .execute();
 
   await k.schema.createIndex('idx_passkeys_user_id').ifNotExists().on('passkeys').column('user_id').execute();
+
+  // 一个用户 N 个第三方身份。复合主键保证「一个第三方账号只对应一个用户」，
+  // 唯一索引保证「一个用户每个渠道只绑一个」。
+  await k.schema
+    .createTable('user_identities')
+    .ifNotExists()
+    .addColumn('provider', 'text', c => c.notNull())
+    .addColumn('provider_uid', 'text', c => c.notNull())
+    .addColumn('user_id', 'text', c => c.references('users.id').onDelete('cascade').notNull())
+    .addColumn('display_name', 'text')
+    .addColumn('avatar_url', 'text')
+    .addColumn('created_at', 'text', c => c.defaultTo(sql`(datetime('now'))`).notNull())
+    .addPrimaryKeyConstraint('pk_user_identities', ['provider', 'provider_uid'])
+    .execute();
+
+  await k.schema
+    .createIndex('idx_user_identities_user')
+    .ifNotExists()
+    .unique()
+    .on('user_identities')
+    .columns(['user_id', 'provider'])
+    .execute();
+
+  // 回填：老数据把 GitHub 身份存在 users.github_id 上，迁移后由 user_identities 承载。
+  // github_id 保留一到两个版本做回滚保险，删除是后续单独 PR 的事。
+  await k
+    .insertInto('userIdentities')
+    .columns(['provider', 'providerUid', 'userId', 'displayName', 'avatarUrl'])
+    .expression(eb =>
+      eb
+        .selectFrom('users')
+        .select([
+          sql<string>`'github'`.as('provider'),
+          sql<string>`github_id`.as('providerUid'),
+          sql<string>`id`.as('userId'),
+          sql<string>`username`.as('displayName'),
+          sql<string | null>`avatar_url`.as('avatarUrl'),
+        ])
+        .where('githubId', 'is not', null),
+    )
+    .onConflict(oc => oc.columns(['provider', 'providerUid']).doNothing())
+    .execute();
 }

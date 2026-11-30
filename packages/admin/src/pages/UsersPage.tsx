@@ -12,6 +12,8 @@ import type { AdminUser, UsersResponse } from '@/lib/admin-types';
 import { formatDateTime, formatRelativeTime } from '@/lib/presentation';
 import { useAuthStore } from '@/stores/auth-store';
 
+const PROVIDER_LABELS: Record<string, string> = { github: 'GitHub' };
+
 const roleOptions = USER_ROLES.map(role => ({ value: role, label: ROLE_CONFIG[role].label }));
 const roleFilterOptions = [{ value: 'all', label: '全部角色' }, ...roleOptions];
 
@@ -245,8 +247,12 @@ export default function UsersPage() {
                       <td>
                         <div className="flex max-w-44 flex-wrap gap-1.5">
                           {user.hasPassword && <Badge variant="secondary">本地密码</Badge>}
-                          {user.hasGithub && <Badge variant="default">GitHub</Badge>}
-                          {!user.hasPassword && !user.hasGithub && (
+                          {user.providers.map(provider => (
+                            <Badge key={provider} variant="default">
+                              {PROVIDER_LABELS[provider] ?? provider}
+                            </Badge>
+                          ))}
+                          {!user.hasPassword && user.providers.length === 0 && (
                             <span className="text-xs text-slate-600">未配置</span>
                           )}
                         </div>

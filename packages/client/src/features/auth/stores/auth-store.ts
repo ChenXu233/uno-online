@@ -17,13 +17,20 @@ interface User {
 
 export interface BindInfo {
   username: string;
-  githubId: string;
-  githubAvatarUrl?: string;
+  provider: string;
+  bindTicket: string;
+}
+
+export interface OAuthProviderOption {
+  id: string;
+  label: string;
 }
 
 type CallbackResult = { kind: 'bind'; bindInfo: BindInfo } | { kind: 'authenticated'; isNewUser: boolean };
 
-type GithubCallbackResponse = ({ needsBind: true } & BindInfo) | { token: string; user: User; isNewUser: boolean };
+type OAuthCallbackResponse =
+  | ({ needsBind: true; redirect: string | null } & BindInfo)
+  | { token: string; user: User; isNewUser: boolean; redirect: string | null };
 
 interface AuthState {
   user: User | null;
@@ -31,8 +38,8 @@ interface AuthState {
   loading: boolean;
   initialized: boolean;
   authError: string | null;
-  login: (code: string) => Promise<CallbackResult>;
-  bindGithub: (username: string, password: string, githubId: string, githubAvatarUrl?: string) => Promise<void>;
+  login: (code: string, state: string) => Promise<CallbackResult>;
+  bindIdentityByPassword: (username: string, password: string, bindTicket: string) => Promise<void>;
   devLogin: (username: string) => Promise<void>;
   register: (
     username: string,
@@ -66,24 +73,22 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   initialized: false,
   authError: null,
 
-  login: async (code: string) => {
+  login: async (code: string, state: string) => {
     set({ loading: true });
     try {
-      const data = await apiPost<GithubCallbackResponse>('/auth/callback', { code });
+      const data = await apiPost<OAuthCallbackResponse>('/auth/oauth/callback', { code, state });
 
       if ('needsBind' in data) {
         set({ loading: false, initialized: true, authError: null });
+        if (data.redirect) sessionStorage.setItem('loginRedirect', data.redirect);
         return {
           kind: 'bind',
-          bindInfo: {
-            username: data.username,
-            githubId: data.githubId,
-            githubAvatarUrl: data.githubAvatarUrl,
-          },
+          bindInfo: { username: data.username, provider: data.provider, bindTicket: data.bindTicket },
         };
       }
 
       storeToken(data.token);
+      if (data.redirect) sessionStorage.setItem('loginRedirect', data.redirect);
       set({ user: data.user, token: data.token, loading: false, initialized: true, authError: null });
       return { kind: 'authenticated', isNewUser: data.isNewUser };
     } catch (error) {
@@ -92,14 +97,14 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
   },
 
-  bindGithub: async (username: string, password: string, githubId: string, githubAvatarUrl?: string) => {
+  // 用户名撞车时用「已有账号 + 密码」证明身份，再把第三方身份绑上去。
+  bindIdentityByPassword: async (username: string, password: string, bindTicket: string) => {
     set({ loading: true });
     try {
       const data = await apiPost<{ token: string; user: User }>('/auth/bind-github', {
         username,
         password,
-        githubId,
-        githubAvatarUrl,
+        bindTicket,
       });
       storeToken(data.token);
       set({ user: data.user, token: data.token, loading: false, initialized: true, authError: null });

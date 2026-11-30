@@ -3,6 +3,7 @@ import type { PluginContext } from '../../../plugin-context.js';
 import { authPreHandler, currentUserRole } from '../auth/service.js';
 import type { AuthenticatedRequest } from '../auth/service.js';
 import { getUserById, updateNickname, updateAvatar, updateUsername, resolveAvatar } from '../../../db/user-repo.js';
+import { listIdentities } from '../../../db/identity-repo.js';
 import { validateNickname, validateUsername } from '../../../auth/validation.js';
 import { processAvatar, AvatarError } from '../../../auth/avatar.js';
 
@@ -29,7 +30,7 @@ export function registerProfileRoutes(fastify: FastifyInstance, ctx: PluginConte
           username: u.username,
           nickname: u.nickname,
           avatarUrl: u.avatarUrl,
-          githubId: null,
+          identities: [],
           role: u.role,
         },
       };
@@ -69,13 +70,15 @@ export function registerProfileRoutes(fastify: FastifyInstance, ctx: PluginConte
     const { userId } = (request as AuthenticatedRequest).user;
     const user = await getUserById(userId);
     if (!user) return reply.code(401).send({ error: 'User not found' });
+    const identities = await listIdentities(user.id);
     return {
       user: {
         id: user.id,
         username: user.username,
         nickname: user.nickname,
         avatarUrl: resolveAvatar(user),
-        githubId: user.githubId ?? null,
+        // 已绑定的第三方渠道；后续接 QQ/B 站时这里会自然变长。
+        identities: identities.map(item => ({ provider: item.provider, displayName: item.displayName })),
         role: currentUserRole(user.role),
       },
     };

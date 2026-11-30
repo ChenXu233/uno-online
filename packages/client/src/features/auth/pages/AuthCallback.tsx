@@ -9,11 +9,11 @@ import { Input } from '@/shared/components/ui/Input';
 import { Lock } from 'lucide-react';
 import { useBgm } from '@/shared/sound/useBgm';
 
-const STATUS_MESSAGES = ['正在与 GitHub 验证...', '拉取用户信息...', '登录成功，跳转中...'];
+const STATUS_MESSAGES = ['正在验证授权...', '拉取用户信息...', '登录成功，跳转中...'];
 
 export default function AuthCallback() {
   const [params] = useSearchParams();
-  const { login, bindGithub } = useAuthStore();
+  const { login, bindIdentityByPassword } = useAuthStore();
   const navigate = useNavigate();
   const [bindInfo, setBindInfo] = useState<BindInfo | null>(null);
   const [password, setPassword] = useState('');
@@ -21,7 +21,7 @@ export default function AuthCallback() {
   const [submitting, setSubmitting] = useState(false);
   const [statusIdx, setStatusIdx] = useState(0);
   const redirectTarget = useRef(sessionStorage.getItem('loginRedirect') || '/');
-  const loginAttempt = useRef<{ code: string; request: ReturnType<typeof login> } | null>(null);
+  const loginAttempt = useRef<{ code: string; state: string; request: ReturnType<typeof login> } | null>(null);
 
   useBgm('lobby');
 
@@ -38,12 +38,13 @@ export default function AuthCallback() {
 
   useEffect(() => {
     const code = params.get('code');
-    if (!code) {
+    const state = params.get('state');
+    if (!code || !state) {
       navigate('/');
       return;
     }
-    if (loginAttempt.current?.code !== code) {
-      loginAttempt.current = { code, request: login(code) };
+    if (loginAttempt.current?.code !== code || loginAttempt.current.state !== state) {
+      loginAttempt.current = { code, state, request: login(code, state) };
     }
     let active = true;
     void loginAttempt.current.request
@@ -77,7 +78,7 @@ export default function AuthCallback() {
     setFieldError('');
     setSubmitting(true);
     try {
-      await bindGithub(bindInfo.username, password, bindInfo.githubId, bindInfo.githubAvatarUrl);
+      await bindIdentityByPassword(bindInfo.username, password, bindInfo.bindTicket);
       sessionStorage.removeItem('loginRedirect');
       navigate(redirectTarget.current);
     } catch (err) {
@@ -93,8 +94,8 @@ export default function AuthCallback() {
       <AuthLayout title="账号已存在" subtitle="该用户名已被注册">
         <form onSubmit={handleBind} className="flex flex-col gap-4">
           <div className="rounded-lg bg-white/[0.03] border border-white/8 p-4 text-sm text-muted-foreground leading-relaxed">
-            我们检测到 GitHub 用户名 <strong className="text-foreground">{bindInfo.username}</strong> 已经在 UNO Online
-            注册过。输入该账号的密码，即可关联到你的账号上，之后用 GitHub 一键登录。
+            我们检测到用户名 <strong className="text-foreground">{bindInfo.username}</strong> 已经在 UNO Online
+            注册过。输入该账号的密码，即可关联到你的账号上，之后用 {bindInfo.provider} 一键登录。
           </div>
 
           <div>

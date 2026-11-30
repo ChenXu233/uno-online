@@ -107,7 +107,9 @@ export function registerAdminRoutes(fastify: FastifyInstance, ctx: PluginContext
         .select([
           sql<number>`count(*)`.as('totalUsers'),
           sql<number>`sum(case when password_hash is not null then 1 else 0 end)`.as('passwordUsers'),
-          sql<number>`sum(case when github_id is not null then 1 else 0 end)`.as('githubUsers'),
+          sql<number>`(
+            select count(distinct user_id) from user_identities where provider = 'github'
+          )`.as('githubUsers'),
         ])
         .executeTakeFirstOrThrow(),
       db
@@ -225,7 +227,6 @@ export function registerAdminRoutes(fastify: FastifyInstance, ctx: PluginContext
         'role',
         'avatarUrl',
         'avatarData',
-        'githubId',
         'passwordHash',
         'createdAt',
         'updatedAt',
@@ -248,7 +249,10 @@ export function registerAdminRoutes(fastify: FastifyInstance, ctx: PluginContext
       countQuery.executeTakeFirstOrThrow(),
     ]);
     const userIds = userRows.map(user => user.id);
-    const [passkeyRows, apiKeyRows, sockets, currentRoomRows] = await Promise.all([
+    const [identityRows, passkeyRows, apiKeyRows, sockets, currentRoomRows] = await Promise.all([
+      userIds.length === 0
+        ? Promise.resolve([])
+        : db.selectFrom('userIdentities').select(['userId', 'provider']).where('userId', 'in', userIds).execute(),
       userIds.length === 0
         ? Promise.resolve([])
         : db
@@ -272,6 +276,12 @@ export function registerAdminRoutes(fastify: FastifyInstance, ctx: PluginContext
       io.fetchSockets(),
       Promise.all(userIds.map(async userId => [userId, await getUserRoom(kv, userId)] as const)),
     ]);
+    const providersByUser = new Map<string, string[]>();
+    for (const row of identityRows) {
+      const list = providersByUser.get(row.userId) ?? [];
+      list.push(row.provider);
+      providersByUser.set(row.userId, list);
+    }
     const passkeyCounts = new Map(passkeyRows.map(row => [row.userId, Number(row.count)]));
     const apiKeyStats = new Map(
       apiKeyRows.map(row => [row.userId, { count: Number(row.count), lastUsedAt: row.lastUsedAt }]),
@@ -298,7 +308,7 @@ export function registerAdminRoutes(fastify: FastifyInstance, ctx: PluginContext
           updatedAt: user.updatedAt,
         }),
         hasPassword: user.passwordHash !== null,
-        hasGithub: user.githubId !== null,
+        providers: (providersByUser.get(user.id) ?? []).sort(),
         passkeyCount: passkeyCounts.get(user.id) ?? 0,
         apiKeyCount: apiKeyStats.get(user.id)?.count ?? 0,
         lastApiKeyUsedAt: apiKeyStats.get(user.id)?.lastUsedAt ?? null,

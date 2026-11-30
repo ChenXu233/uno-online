@@ -96,7 +96,7 @@ io(serverUrl, {
 - JWT 缺失或无效返回 `401`；管理端 JWT 角色不是 `admin` 返回 `403`。
 - 下表的状态码列列出正常结果和显式处理的业务分支；任何异步依赖失败仍可能返回 `500`。
 - 注册、密码登录和 OAuth 绑定仅在生产模式注册；开发登录仅在 `DEV_MODE=true` 注册。
-- `register` 使用独立的 5 次/小时/IP 限额；`login` 与 `bind-github` 合计共享 10 次/分钟/IP；Passkey 登录验证另有独立的 10 次/分钟/IP 限额。这三类 `429` 都带 `Retry-After`。
+- `register` 使用独立的 5 次/小时/IP 限额；`login`、`oauth/bind-password` 与旧 `bind-github` 合计共享 10 次/分钟/IP；Passkey 登录验证另有独立的 10 次/分钟/IP 限额。这三类 `429` 都带 `Retry-After`。
 - API Key 验证另用 10 次/分钟/IP 限额，其 `429` 当前不带 `Retry-After`。
 - 配置 Turnstile secret 后，注册和密码登录还要求有效 `turnstileToken`。
 
@@ -117,14 +117,17 @@ interface AuthSuccess {
 }
 
 type OAuthCallbackResponse =
-  | { token: string; user: User; isNewUser: boolean }
+  | { token: string; user: User; isNewUser: boolean; redirect: string | null }
   | {
       needsBind: true;
       username: string;
-      githubId: string;
-      githubAvatarUrl: string;
+      provider: string;
+      bindTicket: string;
+      redirect: string | null;
     };
 ```
+
+第三方登录按渠道抽象：新增渠道只需在 `packages/server/src/auth/providers/` 加一个适配器，路由与前端不随之改动。`/api/auth/config` 只返回已配置凭据的渠道。
 
 本地注册、设置密码和普通用户资料修改的输入约束：
 
@@ -163,31 +166,36 @@ interface ServerInfo {
 
 ### 3.3 登录与认证
 
-| 方法     | 路径                                 | 模式   | 认证 | 成功响应                                 | 显式状态码           |
-| -------- | ------------------------------------ | ------ | ---- | ---------------------------------------- | -------------------- |
-| `GET`    | `/api/auth/config`                   | 全部   | 无   | `AuthConfig`                             | `200`                |
-| `POST`   | `/api/auth/dev-login`                | 仅开发 | 无   | `AuthSuccess`                            | `200, 400`           |
-| `POST`   | `/api/auth/dev-admin-login`          | 仅开发 | 无   | `AuthSuccess`                            | `200, 400`           |
-| `GET`    | `/api/auth/me`                       | 全部   | JWT  | `User`                                   | `200, 401`           |
-| `POST`   | `/api/auth/register`                 | 仅生产 | 无   | `AuthSuccess`                            | `200, 400, 409, 429` |
-| `POST`   | `/api/auth/login`                    | 仅生产 | 无   | `AuthSuccess`                            | `200, 400, 401, 429` |
-| `POST`   | `/api/auth/set-password`             | 仅生产 | JWT  | `{ success: true }`                      | `200, 400, 401`      |
-| `GET`    | `/api/auth/github`                   | 仅生产 | 无   | `Location` 重定向                        | `302`                |
-| `POST`   | `/api/auth/callback`                 | 仅生产 | 无   | `OAuthCallbackResponse`                  | `200, 400`           |
-| `POST`   | `/api/auth/bind-github`              | 仅生产 | 无   | `AuthSuccess`                            | `200, 400, 401, 429` |
-| `POST`   | `/api/auth/passkey/register-options` | 全部   | JWT  | `PublicKeyCredentialCreationOptionsJSON` | `200, 401`           |
-| `POST`   | `/api/auth/passkey/register-verify`  | 全部   | JWT  | `{ success: true, passkey }`             | `200, 400, 401`      |
-| `POST`   | `/api/auth/passkey/login-options`    | 全部   | 无   | `{ options, challengeId }`               | `200`                |
-| `POST`   | `/api/auth/passkey/login-verify`     | 全部   | 无   | `AuthSuccess`                            | `200, 400, 401, 429` |
-| `GET`    | `/api/auth/passkey/list`             | 全部   | JWT  | `PasskeySummary[]`                       | `200, 401`           |
-| `DELETE` | `/api/auth/passkey/:id`              | 全部   | JWT  | `{ success: true }`                      | `200, 401, 404`      |
+| 方法     | 路径                                 | 模式   | 认证 | 成功响应                                          | 显式状态码           |
+| -------- | ------------------------------------ | ------ | ---- | ------------------------------------------------- | -------------------- |
+| `GET`    | `/api/auth/config`                   | 全部   | 无   | `AuthConfig`                                      | `200`                |
+| `POST`   | `/api/auth/dev-login`                | 仅开发 | 无   | `AuthSuccess`                                     | `200, 400`           |
+| `POST`   | `/api/auth/dev-admin-login`          | 仅开发 | 无   | `AuthSuccess`                                     | `200, 400`           |
+| `GET`    | `/api/auth/me`                       | 全部   | JWT  | `User`                                            | `200, 401`           |
+| `POST`   | `/api/auth/register`                 | 仅生产 | 无   | `AuthSuccess`                                     | `200, 400, 409, 429` |
+| `POST`   | `/api/auth/login`                    | 仅生产 | 无   | `AuthSuccess`                                     | `200, 400, 401, 429` |
+| `POST`   | `/api/auth/set-password`             | 仅生产 | JWT  | `{ success: true }`                               | `200, 400, 401`      |
+| `GET`    | `/api/auth/oauth/:provider`          | 仅生产 | 无   | `Location` 重定向                                 | `302, 404`           |
+| `POST`   | `/api/auth/oauth/callback`           | 仅生产 | 无   | `OAuthCallbackResponse`                           | `200, 400, 404`      |
+| `POST`   | `/api/auth/oauth/bind`               | 仅生产 | JWT  | `AuthSuccess`                                     | `200, 400, 401, 404` |
+| `POST`   | `/api/auth/oauth/bind-password`      | 仅生产 | 无   | `AuthSuccess`                                     | `200, 400, 401, 429` |
+| `GET`    | `/api/auth/github`                   | 仅生产 | 无   | `Location` 重定向（兼容垫片，下个版本删除）       | `302`                |
+| `POST`   | `/api/auth/callback`                 | 仅生产 | 无   | `OAuthCallbackResponse`（兼容垫片，下个版本删除） | `200, 400`           |
+| `POST`   | `/api/auth/bind-github`              | 仅生产 | 无   | `AuthSuccess`（兼容垫片，下个版本删除）           | `200, 400, 401, 429` |
+| `POST`   | `/api/auth/passkey/register-options` | 全部   | JWT  | `PublicKeyCredentialCreationOptionsJSON`          | `200, 401`           |
+| `POST`   | `/api/auth/passkey/register-verify`  | 全部   | JWT  | `{ success: true, passkey }`                      | `200, 400, 401`      |
+| `POST`   | `/api/auth/passkey/login-options`    | 全部   | 无   | `{ options, challengeId }`                        | `200`                |
+| `POST`   | `/api/auth/passkey/login-verify`     | 全部   | 无   | `AuthSuccess`                                     | `200, 400, 401, 429` |
+| `GET`    | `/api/auth/passkey/list`             | 全部   | JWT  | `PasskeySummary[]`                                | `200, 401`           |
+| `DELETE` | `/api/auth/passkey/:id`              | 全部   | JWT  | `{ success: true }`                               | `200, 401, 404`      |
 
 ```typescript
 interface AuthConfig {
   devMode: boolean;
-  githubClientId: string;
   turnstileSiteKey: string | null;
   passkeyEnabled: boolean;
+  /** 只列出已配置凭据的渠道；未配置的渠道不会出现在登录页。 */
+  providers: Array<{ id: string; label: string }>;
 }
 
 interface PasskeySummary {
@@ -217,17 +225,19 @@ interface LoginRequest {
   turnstileToken?: string;
 }
 
-// POST /api/auth/callback
+// POST /api/auth/oauth/callback 与 /api/auth/oauth/bind
 interface OAuthCallbackRequest {
   code: string;
+  /** 由 /api/auth/oauth/:provider 签发，10 分钟内一次性有效。 */
+  state: string;
 }
 
-// POST /api/auth/bind-github
-interface BindGithubRequest {
+// POST /api/auth/oauth/bind-password
+interface OAuthBindPasswordRequest {
   username: string;
   password: string;
-  githubId: string;
-  githubAvatarUrl?: string;
+  /** needsBind 响应里的一次性票据；服务端据此还原第三方身份。 */
+  bindTicket: string;
 }
 
 // POST /api/auth/passkey/register-verify
@@ -258,7 +268,8 @@ Passkey 注册成功响应中的 `passkey` 为 `PasskeySummary`。`GET /api/auth
 
 ```typescript
 interface ProfileUser extends User {
-  githubId: string | null;
+  /** 已绑定的第三方渠道；接第二个渠道后这里会自然变长。 */
+  identities: Array<{ provider: string; displayName: string | null }>;
 }
 
 interface ProfilePatch {
