@@ -8,7 +8,8 @@
 
 ## 1. 背景
 
-当前仓库为 `letsuno/uno-online` 的 fork,与上游 `main` 完全同步(0/0 分叉)。计划做四件事:
+当前仓库是 [letsuno/uno-online](https://github.com/letsuno/uno-online) 的 fork（分发仓库：
+[cnb.cool/ChenXu233/uno-online](https://cnb.cool/ChenXu233/uno-online)），编制时与上游 `main` 完全同步(0/0 分叉)。计划做四件事:
 
 1. 合入上游 PR [#211](https://github.com/letsuno/uno-online/pull/211) 的 UNO Flip 模式
 2. 修复语音面板"不可用却仍然显示"的问题

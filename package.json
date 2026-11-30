@@ -4,7 +4,7 @@
   "private": true,
   "repository": {
     "type": "git",
-    "url": "https://github.com/letsuno/uno-online.git"
+    "url": "https://cnb.cool/ChenXu233/uno-online.git"
   },
   "packageManager": "pnpm@10.11.0",
   "workspaces": [

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ClipboardPaste,
+  CodeXml,
   Music,
   Volume2,
   VolumeX,
@@ -370,17 +371,16 @@ export default function LobbyPage() {
       {/* 左下：服务器状态 */}
       <ServerStatusBar />
 
-      {/* 右下：GitHub */}
+      {/* 右下：源码仓库（AGPL-3.0 第 13 条要求对外提供对应源码入口） */}
       <a
-        href="https://github.com/letsuno/uno-online"
+        href="https://cnb.cool/ChenXu233/uno-online"
         target="_blank"
         rel="noopener noreferrer"
+        title="查看源码（CNB）"
         className="absolute bottom-7 right-8 z-card flex items-center justify-center gap-2.5 h-[44px] px-[18px] rounded-full bg-secondary border border-border transition-all hover:bg-white/[0.07] text-foreground/85 text-sm font-medium no-underline backdrop-blur-[16px]"
       >
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" className="shrink-0">
-          <path d="M12 .5A12 12 0 0 0 8.2 23.9c.6.1.8-.2.8-.6v-2c-3.3.7-4-1.4-4-1.4-.5-1.4-1.3-1.8-1.3-1.8-1.1-.8.1-.8.1-.8 1.2.1 1.9 1.3 1.9 1.3 1.1 1.8 2.8 1.3 3.4 1 .1-.8.4-1.3.8-1.6-2.6-.3-5.3-1.3-5.3-5.8 0-1.3.5-2.3 1.2-3.2-.1-.3-.5-1.6.1-3.2 0 0 1-.3 3.3 1.2a11.4 11.4 0 0 1 6 0C17.3 4.5 18.3 4.8 18.3 4.8c.6 1.6.2 2.9.1 3.2.8.9 1.2 1.9 1.2 3.2 0 4.5-2.7 5.5-5.3 5.8.5.4.9 1.1.9 2.2v4.1c0 .4.2.7.8.6A12 12 0 0 0 12 .5Z" />
-        </svg>
-        <span className="portrait:hidden">GitHub</span>
+        <CodeXml size={20} className="shrink-0" />
+        <span className="portrait:hidden">源码</span>
       </a>
 
       {/* 弹窗 */}

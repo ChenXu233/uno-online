@@ -1,5 +1,10 @@
 # GitHub CI 与自动发版
 
+> 本文描述的是**上游 [letsuno/uno-online](https://github.com/letsuno/uno-online)** 的 GitHub 发布体系。
+> 本仓库是它的 fork，日常开发与镜像发布走 CNB（见下文「CNB 国内镜像流水线」）；文中出现的
+> `letsuno`、`djkcyl` 等账号属于上游或上游维护者，本 fork 没有对应的 GitHub Actions 权限。
+> 上游署名与修改范围见 [NOTICE](../NOTICE)。
+
 ## 工作流
 
 ### CI

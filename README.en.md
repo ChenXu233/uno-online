@@ -5,12 +5,17 @@
 <h1 align="center">UNO Online</h1>
 
 <p align="center">
-  <a href="https://github.com/letsuno/uno-online"><img src="https://img.shields.io/github/license/letsuno/uno-online" alt="License" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue.svg" alt="License" /></a>
+  <a href="https://cnb.cool/ChenXu233/uno-online"><img src="https://img.shields.io/badge/source-cnb.cool-1f6feb.svg" alt="Source" /></a>
 </p>
 
 <p align="center"><a href="README.md">中文文档</a></p>
 
 Web-based multiplayer UNO with real-time play, voice chat, spectator mode, configurable house rules, and MCP support for AI clients.
+
+> This repository is a fork of [UNO Online](https://github.com/letsuno/uno-online). The code is hosted at
+> [cnb.cool/ChenXu233/uno-online](https://cnb.cool/ChenXu233/uno-online) and distributed under AGPL-3.0.
+> See [NOTICE](NOTICE) for upstream authorship and the list of modifications.
 
 ## Highlights
 
@@ -52,7 +57,7 @@ Requirements:
 - pnpm 10+
 
 ```bash
-git clone https://github.com/letsuno/uno-online.git
+git clone https://cnb.cool/ChenXu233/uno-online.git
 cd uno-online
 corepack enable && corepack prepare pnpm@10.11.0 --activate
 pnpm install
@@ -92,6 +97,11 @@ pnpm --filter client exec tsc --noEmit
 
 Configuration lives in `.env.example`. HTTP APIs are mounted under `/api`; see the protocol reference for routes and Socket.IO events.
 
-## License
+## License & Attribution
 
-[AGPL-3.0](LICENSE)
+Released under [AGPL-3.0](LICENSE). The original project is
+[letsuno/uno-online](https://github.com/letsuno/uno-online) by A60 and its contributors. This repository is a fork;
+see [NOTICE](NOTICE) for the modifications and where to get the source.
+
+If you run this project as a network service, keep the source code offer consistent with the deployment: the
+"CNB" button in the lobby links to this repository, satisfying AGPL-3.0 section 13.
