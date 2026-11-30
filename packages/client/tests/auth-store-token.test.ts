@@ -72,7 +72,10 @@ describe('auth store token hydration', () => {
   });
 
   it.each([
-    ['GitHub callback', (store: { login: (code: string) => Promise<unknown> }) => store.login('code')],
+    [
+      'OAuth callback',
+      (store: { login: (code: string, state: string) => Promise<unknown> }) => store.login('code', 'state'),
+    ],
     ['development login', (store: { devLogin: (username: string) => Promise<void> }) => store.devLogin('alice')],
   ])('clears loading after a failed %s', async (_label, run) => {
     mocks.apiPost.mockRejectedValueOnce(new Error('network down'));

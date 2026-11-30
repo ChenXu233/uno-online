@@ -144,7 +144,9 @@ docker compose --env-file .env.secrets up -d --no-deps --wait caddy
 
 - `DEV_MODE=false`：生产环境应关闭开发登录。
 - `JWT_SECRET`：必须设置为足够长的随机字符串。
-- `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET`：生产登录需要 GitHub OAuth。
+- `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET`：生产登录需要 GitHub OAuth；未配置时该渠道不出现。
+  第三方登录按渠道抽象，新增渠道只需在 `packages/server/src/auth/providers/` 加一个适配器并在
+  `Config.oauth` 里补凭据，`/api/auth/config` 会自动按「凭据齐全才启用」下发。
 - `DATABASE_PATH`：SQLite 数据库路径，Docker 默认是 `/data/uno.db`。
 - `REDIS_URL`：生产环境必填；开发模式未设置时使用内存 KV。若设置 `REDIS_PASSWORD`，连接 URL 也必须包含同一密码。
 - `CADDY_SITE_ADDRESS`：Caddy 站点地址，可用域名或 `:80`。

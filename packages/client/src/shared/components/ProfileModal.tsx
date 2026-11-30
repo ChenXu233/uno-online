@@ -22,7 +22,7 @@ interface ProfileData {
     username: string;
     nickname: string;
     avatarUrl: string | null;
-    githubId: string | null;
+    identities: Array<{ provider: string; displayName: string | null }>;
     role: UserRole;
   };
 }

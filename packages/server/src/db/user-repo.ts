@@ -1,8 +1,11 @@
 import { sql } from 'kysely';
 import { getDb } from './database.js';
+import { findIdentityByUid, upsertIdentity } from './identity-repo.js';
+import type { OAuthProviderId } from '../auth/providers/types.js';
 
-interface GitHubUserData {
-  githubId: string;
+interface IdentityUserData {
+  provider: OAuthProviderId;
+  providerUid: string;
   username: string;
   avatarUrl: string | null;
 }
@@ -29,42 +32,56 @@ const userPublicFields = [
   'githubId',
 ] as const;
 
-export async function findOrCreateUser(data: GitHubUserData) {
+/** 按 (provider, providerUid) 找归属用户；未绑定返回 null。 */
+export async function findUserByIdentity(provider: OAuthProviderId, providerUid: string) {
+  const identity = await findIdentityByUid(provider, providerUid);
+  if (!identity) return null;
   const db = getDb();
-  const existing = await db
-    .selectFrom('users')
-    .select([...userPublicFields])
-    .where('githubId', '=', data.githubId)
-    .executeTakeFirst();
+  return (
+    db
+      .selectFrom('users')
+      .select([...userPublicFields])
+      .where('id', '=', identity.userId)
+      .executeTakeFirst() ?? null
+  );
+}
 
-  if (existing) {
-    await db
-      .updateTable('users')
-      .set({ avatarUrl: data.avatarUrl, updatedAt: sql`datetime('now')` })
-      .where('githubId', '=', data.githubId)
-      .execute();
-    return { ...existing, avatarUrl: data.avatarUrl, isNewUser: false };
-  }
+/** 新建用户并同时写入渠道身份，两步在同一个事务里。 */
+export async function createUserWithIdentity(data: IdentityUserData) {
+  const db = getDb();
+  return db.transaction().execute(async trx => {
+    const userCount = await trx
+      .selectFrom('users')
+      .select(sql<number>`count(*)`.as('count'))
+      .executeTakeFirstOrThrow();
+    const role = userCount.count === 0 ? 'admin' : 'normal';
 
-  const userCount = await db
-    .selectFrom('users')
-    .select(sql<number>`count(*)`.as('count'))
-    .executeTakeFirstOrThrow();
-  const role = userCount.count === 0 ? 'admin' : 'normal';
+    const inserted = await trx
+      .insertInto('users')
+      .values({
+        // github_id 只作为回滚保险继续写入，登录判定已改读 user_identities。
+        githubId: data.provider === 'github' ? data.providerUid : null,
+        username: data.username,
+        nickname: data.username,
+        avatarUrl: data.avatarUrl,
+        role,
+      })
+      .returning([...userPublicFields])
+      .executeTakeFirstOrThrow();
 
-  const inserted = await db
-    .insertInto('users')
-    .values({
-      githubId: data.githubId,
-      username: data.username,
-      nickname: data.username,
-      avatarUrl: data.avatarUrl,
-      role,
-    })
-    .returning([...userPublicFields])
-    .executeTakeFirstOrThrow();
+    await upsertIdentity(
+      {
+        provider: data.provider,
+        providerUid: data.providerUid,
+        userId: inserted.id,
+        displayName: data.username,
+        avatarUrl: data.avatarUrl,
+      },
+      trx,
+    );
 
-  return { ...inserted, isNewUser: true };
+    return { ...inserted, isNewUser: true };
+  });
 }
 
 // passwordHash included: callers verify credentials against it
@@ -146,13 +163,32 @@ export async function updateAvatar(userId: string, avatarData: string | null) {
     .execute();
 }
 
-export async function bindGithub(userId: string, githubId: string, avatarUrl: string | null) {
+export async function bindIdentity(
+  userId: string,
+  identity: { provider: OAuthProviderId; providerUid: string; avatarUrl: string | null },
+) {
   const db = getDb();
-  await db
-    .updateTable('users')
-    .set({ githubId, avatarUrl, updatedAt: sql`datetime('now')` })
-    .where('id', '=', userId)
-    .execute();
+  await db.transaction().execute(async trx => {
+    await upsertIdentity(
+      {
+        provider: identity.provider,
+        providerUid: identity.providerUid,
+        userId,
+        displayName: null,
+        avatarUrl: identity.avatarUrl,
+      },
+      trx,
+    );
+    await trx
+      .updateTable('users')
+      .set({
+        githubId: identity.provider === 'github' ? identity.providerUid : undefined,
+        avatarUrl: identity.avatarUrl ?? undefined,
+        updatedAt: sql`datetime('now')`,
+      })
+      .where('id', '=', userId)
+      .execute();
+  });
 }
 
 export async function updateUsername(userId: string, username: string) {

@@ -1,16 +1,21 @@
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import type { PluginContext } from '../../../plugin-context.js';
-import { exchangeCodeForToken, fetchGitHubUser } from '../../../auth/github.js';
+import { getOAuthProvider, listEnabledProviders } from '../../../auth/providers/index.js';
+import type { OAuthProfile, OAuthProviderId } from '../../../auth/providers/index.js';
+import { createOAuthState, consumeOAuthState, createBindTicket, consumeBindTicket } from '../../../auth/oauth-state.js';
+import { resolveAvailableUsername } from '../../../auth/username.js';
 import {
-  findOrCreateUser,
+  createUserWithIdentity,
+  findUserByIdentity,
   findUserByUsername,
   createLocalUser,
   isUsernameTaken,
   setPassword,
-  bindGithub,
+  bindIdentity,
   getUserById,
   markUserLogin,
 } from '../../../db/user-repo.js';
+import { IdentityOwnershipError } from '../../../db/identity-repo.js';
 import { hashPassword, verifyPassword } from '../../../auth/password.js';
 import { validateUsername, validatePassword, validateNickname } from '../../../auth/validation.js';
 import { processAvatar, AvatarError } from '../../../auth/avatar.js';
@@ -24,9 +29,10 @@ export function registerAuthRoutes(fastify: FastifyInstance, ctx: PluginContext)
 
   fastify.get('/auth/config', async () => ({
     devMode: config.devMode,
-    githubClientId: config.githubClientId,
     turnstileSiteKey: config.turnstileSiteKey ?? null,
     passkeyEnabled: true,
+    // 登录页只渲染启用中的渠道；未配置凭据的渠道根本不出现。
+    providers: listEnabledProviders(config).map(provider => ({ id: provider.id, label: provider.label })),
   }));
 
   if (config.devMode) {
@@ -71,7 +77,7 @@ function registerDevRoutes(fastify: FastifyInstance, ctx: PluginContext) {
 }
 
 function registerProductionRoutes(fastify: FastifyInstance, ctx: PluginContext) {
-  const { config } = ctx;
+  const { config, kv } = ctx;
   const preHandler = authPreHandler(config.jwtSecret);
   const registerLimiter = createRateLimiter({ windowMs: 3_600_000, max: 5 });
   const loginLimiter = createRateLimiter({ windowMs: 60_000, max: 10 });
@@ -87,6 +93,43 @@ function registerProductionRoutes(fastify: FastifyInstance, ctx: PluginContext) 
       return false;
     }
     return true;
+  }
+
+  /**
+   * 登录或建号的唯一决策点。先按身份判断归属，再考虑用户名：
+   * 用户名撞车只会落到 needsBind，不会静默接管别人的账号。
+   */
+  async function resolveLogin(
+    profile: OAuthProfile,
+  ): Promise<
+    | { token: string; user: ReturnType<typeof userResponse>; isNewUser: boolean }
+    | { needsBind: true; username: string; provider: OAuthProviderId; bindTicket: string }
+  > {
+    const known = await findUserByIdentity(profile.provider, profile.providerUid);
+    if (known) {
+      await markUserLogin(known.id);
+      return { token: makeToken(known, config.jwtSecret), user: userResponse(known), isNewUser: false };
+    }
+
+    if (await isUsernameTaken(profile.username)) {
+      // 第三方 uid 不交给客户端：票据在服务端换回身份，客户端无法伪造别人的绑定。
+      const bindTicket = await createBindTicket(kv, {
+        provider: profile.provider,
+        providerUid: profile.providerUid,
+        avatarUrl: profile.avatarUrl,
+      });
+      return { needsBind: true, username: profile.username, provider: profile.provider, bindTicket };
+    }
+
+    const username = await resolveAvailableUsername(profile.username, profile.providerUid.slice(0, 8));
+    const user = await createUserWithIdentity({
+      provider: profile.provider,
+      providerUid: profile.providerUid,
+      username,
+      avatarUrl: profile.avatarUrl,
+    });
+    await markUserLogin(user.id);
+    return { token: makeToken(user, config.jwtSecret), user: userResponse(user), isNewUser: user.isNewUser };
   }
 
   fastify.post<{
@@ -161,45 +204,29 @@ function registerProductionRoutes(fastify: FastifyInstance, ctx: PluginContext) 
     return { success: true };
   });
 
+  // ── 旧 GitHub 路由（兼容垫片）──
+  // 发布顺序是 server 先、caddy 后，正停在旧登录页的用户会在窗口期里
+  // 打这两个地址。它们内部已经改走 provider 抽象与身份表，行为保持不变，
+  // 下一个版本连同 users.github_id 一起删除。
   fastify.get('/auth/github', async (_request, reply) => {
-    const params = new URLSearchParams({
-      client_id: config.githubClientId,
-      redirect_uri: `${config.clientUrl}/auth/callback`,
-      scope: 'read:user',
-    });
-    return reply.redirect(`https://github.com/login/oauth/authorize?${params}`);
+    const provider = getOAuthProvider('github', config);
+    if (!provider) return reply.code(404).send({ error: '不支持的登录方式' });
+    return reply.redirect(provider.authorizeUrl('', config));
   });
 
   fastify.post<{ Body: { code: string } }>('/auth/callback', async (request, reply) => {
     const { code } = request.body;
-    if (!code) {
-      return reply.code(400).send({ error: 'Missing code parameter' });
-    }
+    if (!code) return reply.code(400).send({ error: 'Missing code parameter' });
+    const provider = getOAuthProvider('github', config);
+    if (!provider) return reply.code(404).send({ error: '不支持的登录方式' });
     try {
-      const accessToken = await exchangeCodeForToken(code, config);
-      const githubUser = await fetchGitHubUser(accessToken, config);
-      const githubId = String(githubUser.id);
-
-      const existing = await findUserByUsername(githubUser.login);
-      if (existing && existing.githubId !== githubId) {
-        return {
-          needsBind: true,
-          username: githubUser.login,
-          githubId,
-          githubAvatarUrl: githubUser.avatar_url,
-        };
-      }
-
-      const user = await findOrCreateUser({
-        githubId,
-        username: githubUser.login,
-        avatarUrl: githubUser.avatar_url,
-      });
-      await markUserLogin(user.id);
-      const token = makeToken(user, config.jwtSecret);
-      return { token, user: userResponse(user), isNewUser: user.isNewUser };
+      const profile = await provider.exchange(code, config);
+      const result = await resolveLogin(profile);
+      // 旧前端只认识 githubId 字段，这里补回去。
+      if ('needsBind' in result) return { ...result, githubId: profile.providerUid };
+      return result;
     } catch (err) {
-      request.log.error(err, 'GitHub OAuth callback failed');
+      request.log.error(err, 'Legacy GitHub OAuth callback failed');
       return reply.code(500).send({ error: 'Authentication failed' });
     }
   });
@@ -209,9 +236,120 @@ function registerProductionRoutes(fastify: FastifyInstance, ctx: PluginContext) 
     { preHandler: [loginLimiter] },
     async (request, reply) => {
       const { username, password, githubId, githubAvatarUrl } = request.body;
-      if (!username || !password || !githubId) {
+      if (!username || !password || !githubId) return reply.code(400).send({ error: '参数不完整' });
+
+      const user = await findUserByUsername(username);
+      if (!user || !user.passwordHash) return reply.code(401).send({ error: '用户名或密码错误' });
+      if (!(await verifyPassword(password, user.passwordHash))) {
+        return reply.code(401).send({ error: '用户名或密码错误' });
+      }
+
+      try {
+        await bindIdentity(user.id, {
+          provider: 'github',
+          providerUid: githubId,
+          avatarUrl: githubAvatarUrl ?? null,
+        });
+      } catch (err) {
+        if (err instanceof IdentityOwnershipError) return reply.code(409).send({ error: err.message });
+        throw err;
+      }
+      const updated = await getUserById(user.id);
+      if (!updated) return reply.code(500).send({ error: 'Bind failed' });
+      await markUserLogin(updated.id);
+      return { token: makeToken(updated, config.jwtSecret), user: userResponse(updated) };
+    },
+  );
+
+  // ── 通用 OAuth 路由 ──
+  // 新增渠道只需在 auth/providers/ 加一个适配器，路由与前端都不动。
+
+  fastify.get<{ Params: { provider: string }; Querystring: { redirect?: string } }>(
+    '/auth/oauth/:provider',
+    async (request, reply) => {
+      const provider = getOAuthProvider(request.params.provider, config);
+      if (!provider) return reply.code(404).send({ error: '不支持的登录方式' });
+
+      const state = await createOAuthState(kv, provider.id, request.query.redirect ?? null);
+      return reply.redirect(provider.authorizeUrl(state, config));
+    },
+  );
+
+  /**
+   * 所有渠道共用一个回调地址：state 里已经记录了 provider，
+   * 新增渠道不需要在 GitHub/QQ/B 站后台多注册一个 redirect_uri。
+   */
+  fastify.post<{ Body: { code: string; state: string } }>('/auth/oauth/callback', async (request, reply) => {
+    const { code, state } = request.body;
+    if (!code || !state) return reply.code(400).send({ error: '参数不完整' });
+
+    // 没有 state 校验的 OAuth 回调等于把任意 code 交给任何人都能重放。
+    const stored = await consumeOAuthState(kv, state);
+    if (!stored) return reply.code(400).send({ error: '登录已过期，请重新发起登录' });
+
+    const provider = getOAuthProvider(stored.provider, config);
+    if (!provider) return reply.code(404).send({ error: '不支持的登录方式' });
+
+    try {
+      const result = await resolveLogin(await provider.exchange(code, config));
+      return { ...result, redirect: stored.redirect };
+    } catch (err) {
+      request.log.error(err, 'OAuth callback failed: %s', provider.id);
+      return reply.code(500).send({ error: 'Authentication failed' });
+    }
+  });
+
+  /** 已登录用户把新渠道绑到自己的账号上，JWT 就够，不需要再输密码。 */
+  fastify.post<{ Body: { code: string; state: string } }>(
+    '/auth/oauth/bind',
+    { preHandler },
+    async (request, reply) => {
+      const { code, state } = request.body;
+      if (!code || !state) return reply.code(400).send({ error: '参数不完整' });
+
+      const stored = await consumeOAuthState(kv, state);
+      if (!stored) return reply.code(400).send({ error: '登录已过期，请重新发起登录' });
+
+      const provider = getOAuthProvider(stored.provider, config);
+      if (!provider) return reply.code(404).send({ error: '不支持的登录方式' });
+
+      const { userId } = (request as AuthenticatedRequest).user;
+      try {
+        const profile = await provider.exchange(code, config);
+        await bindIdentity(userId, {
+          provider: profile.provider,
+          providerUid: profile.providerUid,
+          avatarUrl: profile.avatarUrl,
+        });
+        const updated = await getUserById(userId);
+        if (!updated) return reply.code(401).send({ error: 'User not found' });
+        await markUserLogin(updated.id);
+        return { token: makeToken(updated, config.jwtSecret), user: userResponse(updated) };
+      } catch (err) {
+        if (err instanceof IdentityOwnershipError) {
+          return reply.code(409).send({ error: err.message });
+        }
+        request.log.error(err, 'OAuth bind failed: %s', provider.id);
+        return reply.code(500).send({ error: 'Binding failed' });
+      }
+    },
+  );
+
+  /**
+   * 用户名撞车后的手动绑定：密码证明「我是这个账号」，
+   * 票据证明「这个第三方身份确实是我刚授权过的那个」。
+   */
+  fastify.post<{ Body: { username: string; password: string; bindTicket: string } }>(
+    '/auth/oauth/bind-password',
+    { preHandler: [loginLimiter] },
+    async (request, reply) => {
+      const { username, password, bindTicket } = request.body;
+      if (!username || !password || !bindTicket) {
         return reply.code(400).send({ error: '参数不完整' });
       }
+
+      const ticket = await consumeBindTicket(kv, bindTicket);
+      if (!ticket) return reply.code(400).send({ error: '绑定已过期，请重新登录' });
 
       const user = await findUserByUsername(username);
       if (!user || !user.passwordHash) {
@@ -223,7 +361,18 @@ function registerProductionRoutes(fastify: FastifyInstance, ctx: PluginContext) 
         return reply.code(401).send({ error: '用户名或密码错误' });
       }
 
-      await bindGithub(user.id, githubId, githubAvatarUrl ?? null);
+      try {
+        await bindIdentity(user.id, {
+          provider: ticket.provider,
+          providerUid: ticket.providerUid,
+          avatarUrl: ticket.avatarUrl,
+        });
+      } catch (err) {
+        if (err instanceof IdentityOwnershipError) {
+          return reply.code(409).send({ error: err.message });
+        }
+        throw err;
+      }
       const updated = await getUserById(user.id);
       if (!updated) return reply.code(500).send({ error: 'Bind failed' });
       await markUserLogin(updated.id);

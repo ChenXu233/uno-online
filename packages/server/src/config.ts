@@ -30,13 +30,23 @@ export interface MumbleIceConfig {
   channelNamePrefix: string;
 }
 
+export interface OAuthProviderConfig {
+  clientId: string;
+  clientSecret: string;
+  /** 仅在渠道请求需要走代理时配置。 */
+  proxy?: string;
+}
+
+/** 已接入的第三方登录渠道凭据；新增渠道时在这里加一项。 */
+export interface OAuthConfig {
+  github: OAuthProviderConfig;
+}
+
 export interface Config {
   port: number;
   databasePath: string;
   redisUrl?: string;
-  githubClientId: string;
-  githubClientSecret: string;
-  githubProxy?: string;
+  oauth: OAuthConfig;
   jwtSecret: string;
   clientUrl: string;
   devMode: boolean;
@@ -107,9 +117,13 @@ export function loadConfig(): Config {
     port: integerEnvironment('PORT', 3001, { min: 1, max: 65_535 }),
     databasePath: process.env['DATABASE_PATH'] ?? 'uno.db',
     redisUrl,
-    githubClientId: devMode ? (process.env['GITHUB_CLIENT_ID'] ?? '') : required('GITHUB_CLIENT_ID'),
-    githubClientSecret: devMode ? (process.env['GITHUB_CLIENT_SECRET'] ?? '') : required('GITHUB_CLIENT_SECRET'),
-    githubProxy: process.env['GITHUB_PROXY'] || undefined,
+    oauth: {
+      github: {
+        clientId: devMode ? (process.env['GITHUB_CLIENT_ID'] ?? '') : required('GITHUB_CLIENT_ID'),
+        clientSecret: devMode ? (process.env['GITHUB_CLIENT_SECRET'] ?? '') : required('GITHUB_CLIENT_SECRET'),
+        proxy: process.env['GITHUB_PROXY'] || undefined,
+      },
+    },
     jwtSecret,
     clientUrl: resolveClientUrl(),
     devMode,

@@ -50,7 +50,8 @@ export interface AdminUser {
   role: UserRole;
   avatarUrl: string | null;
   hasPassword: boolean;
-  hasGithub: boolean;
+  /** 已绑定的第三方登录渠道，如 ['github']。 */
+  providers: string[];
   passkeyCount: number;
   apiKeyCount: number;
   lastApiKeyUsedAt: string | null;
