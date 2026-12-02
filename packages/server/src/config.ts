@@ -40,6 +40,7 @@ export interface OAuthProviderConfig {
 /** 已接入的第三方登录渠道凭据；新增渠道时在这里加一项。 */
 export interface OAuthConfig {
   github: OAuthProviderConfig;
+  qq: OAuthProviderConfig;
 }
 
 export interface Config {
@@ -105,6 +106,27 @@ function loadMumbleIceConfig(): MumbleIceConfig {
   };
 }
 
+/**
+ * 生产环境不再强绑某一个渠道：只配 QQ 也应当能部署起来。
+ * 但一个渠道都没配齐就没有任何第三方登录入口，这时候仍然拒绝启动。
+ */
+function loadOAuthConfig(): OAuthConfig {
+  const read = (prefix: 'GITHUB' | 'QQ'): OAuthProviderConfig => ({
+    clientId: process.env[`${prefix}_CLIENT_ID`] ?? '',
+    clientSecret: process.env[`${prefix}_CLIENT_SECRET`] ?? '',
+    proxy: process.env[`${prefix}_PROXY`] || undefined,
+  });
+  return { github: read('GITHUB'), qq: read('QQ') };
+}
+
+function assertOAuthChannelConfigured(oauth: OAuthConfig, devMode: boolean): void {
+  if (devMode) return;
+  const configured = Object.values(oauth).some(item => item.clientId && item.clientSecret);
+  if (!configured) {
+    throw new Error('Missing required environment variable: GITHUB_CLIENT_ID or QQ_CLIENT_ID');
+  }
+}
+
 export function loadConfig(): Config {
   const devMode = booleanEnvironment('DEV_MODE', false);
   const jwtSecret = required('JWT_SECRET');
@@ -113,17 +135,13 @@ export function loadConfig(): Config {
   if (!devMode && !redisUrl) {
     throw new Error('Missing required environment variable in production: REDIS_URL');
   }
+  const oauthConfig = loadOAuthConfig();
+  assertOAuthChannelConfigured(oauthConfig, devMode);
   return {
     port: integerEnvironment('PORT', 3001, { min: 1, max: 65_535 }),
     databasePath: process.env['DATABASE_PATH'] ?? 'uno.db',
     redisUrl,
-    oauth: {
-      github: {
-        clientId: devMode ? (process.env['GITHUB_CLIENT_ID'] ?? '') : required('GITHUB_CLIENT_ID'),
-        clientSecret: devMode ? (process.env['GITHUB_CLIENT_SECRET'] ?? '') : required('GITHUB_CLIENT_SECRET'),
-        proxy: process.env['GITHUB_PROXY'] || undefined,
-      },
-    },
+    oauth: oauthConfig,
     jwtSecret,
     clientUrl: resolveClientUrl(),
     devMode,

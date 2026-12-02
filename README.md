@@ -76,7 +76,7 @@ pnpm --filter admin dev
 - 管理后台：`http://localhost:5174`
 - 服务端：`http://localhost:3001`
 
-`DEV_MODE=true` 时会跳过 GitHub OAuth，输入任意用户名即可登录。
+`DEV_MODE=true` 时会跳过第三方登录，输入任意用户名即可登录。生产环境按渠道配置 GitHub 或 QQ 登录。
 
 ## 常用命令
 

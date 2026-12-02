@@ -12,7 +12,7 @@ import type { AdminUser, UsersResponse } from '@/lib/admin-types';
 import { formatDateTime, formatRelativeTime } from '@/lib/presentation';
 import { useAuthStore } from '@/stores/auth-store';
 
-const PROVIDER_LABELS: Record<string, string> = { github: 'GitHub' };
+const PROVIDER_LABELS: Record<string, string> = { github: 'GitHub', qq: 'QQ' };
 
 const roleOptions = USER_ROLES.map(role => ({ value: role, label: ROLE_CONFIG[role].label }));
 const roleFilterOptions = [{ value: 'all', label: '全部角色' }, ...roleOptions];

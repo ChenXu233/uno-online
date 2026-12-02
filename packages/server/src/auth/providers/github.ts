@@ -1,9 +1,6 @@
-import { request, ProxyAgent } from 'undici';
 import type { Config } from '../../config.js';
+import { providerRequest } from './http.js';
 import type { OAuthProfile, OAuthProvider } from './types.js';
-
-// 登录是用户盯着屏幕的同步流程，等满 undici 默认的 300s 等于挂死。
-const REQUEST_TIMEOUT_MS = 10_000;
 
 interface GitHubTokenResponse {
   access_token?: string;
@@ -15,13 +12,8 @@ interface GitHubUser {
   avatar_url: string;
 }
 
-function getDispatcher(config: Config): ProxyAgent | undefined {
-  const proxy = config.oauth.github.proxy;
-  return proxy ? new ProxyAgent(proxy) : undefined;
-}
-
 async function exchangeCodeForToken(code: string, config: Config): Promise<string> {
-  const { statusCode, body } = await request('https://github.com/login/oauth/access_token', {
+  const { statusCode, text } = await providerRequest('https://github.com/login/oauth/access_token', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify({
@@ -29,11 +21,9 @@ async function exchangeCodeForToken(code: string, config: Config): Promise<strin
       client_secret: config.oauth.github.clientSecret,
       code,
     }),
-    dispatcher: getDispatcher(config),
-    headersTimeout: REQUEST_TIMEOUT_MS,
-    bodyTimeout: REQUEST_TIMEOUT_MS,
+    proxy: config.oauth.github.proxy,
   });
-  const data = (await body.json()) as GitHubTokenResponse;
+  const data = JSON.parse(text) as GitHubTokenResponse;
   if (statusCode !== 200 || !data.access_token) {
     throw new Error('Failed to exchange code for GitHub token');
   }
@@ -41,16 +31,14 @@ async function exchangeCodeForToken(code: string, config: Config): Promise<strin
 }
 
 async function fetchGitHubUser(accessToken: string, config: Config): Promise<GitHubUser> {
-  const { statusCode, body } = await request('https://api.github.com/user', {
+  const { statusCode, text } = await providerRequest('https://api.github.com/user', {
     headers: { Authorization: `Bearer ${accessToken}`, 'User-Agent': 'UNO-Online' },
-    dispatcher: getDispatcher(config),
-    headersTimeout: REQUEST_TIMEOUT_MS,
-    bodyTimeout: REQUEST_TIMEOUT_MS,
+    proxy: config.oauth.github.proxy,
   });
   if (statusCode !== 200) {
     throw new Error('Failed to fetch GitHub user');
   }
-  return body.json() as Promise<GitHubUser>;
+  return JSON.parse(text) as GitHubUser;
 }
 
 export const githubProvider: OAuthProvider = {

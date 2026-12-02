@@ -35,13 +35,18 @@ services:
     environment:
       DATABASE_PATH: ${DATABASE_PATH:-/data/uno.db}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379}
-      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID}
-      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET}
+      # 第三方登录按渠道启用：两个变量配齐才出现在登录页。
+      # 至少配齐一个渠道，否则 server 拒绝启动。
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
+      GITHUB_PROXY: ${GITHUB_PROXY:-}
+      QQ_CLIENT_ID: ${QQ_CLIENT_ID:-}
+      QQ_CLIENT_SECRET: ${QQ_CLIENT_SECRET:-}
+      QQ_PROXY: ${QQ_PROXY:-}
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set to a unique random value}
       DOMAIN: ${DOMAIN:-localhost}
       DEV_MODE: ${DEV_MODE:-false}
       ROOM_IDLE_TIMEOUT_MS: ${ROOM_IDLE_TIMEOUT_MS:-7200000}
-      GITHUB_PROXY: ${GITHUB_PROXY:-}
       # 与 .env.example 保持同一个默认值 false：默认不部署语音。
       # 部署 Mumble ICE 频道管理时必须显式设为 true。
       MUMBLE_ICE_ENABLED: ${MUMBLE_ICE_ENABLED:-false}

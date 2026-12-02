@@ -129,6 +129,13 @@ type OAuthCallbackResponse =
 
 第三方登录按渠道抽象：新增渠道只需在 `packages/server/src/auth/providers/` 加一个适配器，路由与前端不随之改动。`/api/auth/config` 只返回已配置凭据的渠道。
 
+当前内置渠道：
+
+- `github`：`providerUid` 是 GitHub 数字 id。
+- `qq`：QQ 互联（`graph.qq.com`）OAuth2，`providerUid` 是 `openid`。QQ 不提供账号名，注册时以 QQ 昵称清洗出本地用户名；头像统一升级成 https 以免被混合内容策略拦掉。
+
+所有渠道共用同一个回调地址 `${CLIENT_URL}/auth/callback`，`state` 里记录渠道，不需要在每个平台后台额外注册 redirect_uri。
+
 本地注册、设置密码和普通用户资料修改的输入约束：
 
 - `username`：3～20 个字符，只允许 ASCII 字母、数字和下划线；服务端不自动 trim。
@@ -136,7 +143,7 @@ type OAuthCallbackResponse =
 - `nickname`：trim 后以去掉 Unicode `\p{C}` 控制/不可见字符的视图进行校验，长度 1～20，且至少包含一个 Unicode 字母或数字。调用方不应提交控制字符。
 - 注册头像和个人头像请求 body 上限均为 10 MiB；服务端取第一帧、`256×256` cover crop，输出 WebP quality 80。
 
-开发登录不使用上述本地用户名规则，只要求 `username` trim 后非空；GitHub OAuth 用户名也来自 GitHub，不承诺符合本地用户名字符集。
+开发登录不使用上述本地用户名规则，只要求 `username` trim 后非空；第三方渠道的用户名（GitHub 的 login、QQ 的昵称）也来自对应平台，不承诺符合本地用户名字符集，服务端会在建号前清洗并保证唯一。
 
 ### 3.2 健康与服务器信息
 
@@ -268,7 +275,7 @@ Passkey 注册成功响应中的 `passkey` 为 `PasskeySummary`。`GET /api/auth
 
 ```typescript
 interface ProfileUser extends User {
-  /** 已绑定的第三方渠道；接第二个渠道后这里会自然变长。 */
+  /** 已绑定的第三方渠道，如 `[{ provider: 'github' | 'qq', ... }]`。 */
   identities: Array<{ provider: string; displayName: string | null }>;
 }
 

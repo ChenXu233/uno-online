@@ -101,7 +101,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   bindIdentityByPassword: async (username: string, password: string, bindTicket: string) => {
     set({ loading: true });
     try {
-      const data = await apiPost<{ token: string; user: User }>('/auth/bind-github', {
+      const data = await apiPost<{ token: string; user: User }>('/auth/oauth/bind-password', {
         username,
         password,
         bindTicket,

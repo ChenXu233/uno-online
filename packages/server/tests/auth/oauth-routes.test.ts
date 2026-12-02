@@ -46,7 +46,11 @@ function makeContext(kv = new NamespacedKvStore(new MemoryKvStore(), 'uno:runtim
       clientUrl: 'https://uno.example',
       turnstileSiteKey: null,
       turnstileSecretKey: null,
-      oauth: { github: { clientId: 'cid', clientSecret: 'secret' } },
+      oauth: {
+        github: { clientId: 'cid', clientSecret: 'secret' },
+        // QQ 未配凭据：它不出现在登录页，路由也应当回 404。
+        qq: { clientId: '', clientSecret: '' },
+      },
     },
     kv,
   } as unknown as PluginContext;

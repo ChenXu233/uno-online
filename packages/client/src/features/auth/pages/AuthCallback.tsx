@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuthStore, type BindInfo } from '../stores/auth-store';
 import { useToastStore } from '@/shared/stores/toast-store';
 import AuthLayout from '../components/AuthLayout';
+import { providerLabel } from '../components/ProviderIcon';
 import SpinningCard from '../components/SpinningCard';
 import { Button } from '@/shared/components/ui/Button';
 import { Input } from '@/shared/components/ui/Input';
@@ -95,7 +96,7 @@ export default function AuthCallback() {
         <form onSubmit={handleBind} className="flex flex-col gap-4">
           <div className="rounded-lg bg-white/[0.03] border border-white/8 p-4 text-sm text-muted-foreground leading-relaxed">
             我们检测到用户名 <strong className="text-foreground">{bindInfo.username}</strong> 已经在 UNO Online
-            注册过。输入该账号的密码，即可关联到你的账号上，之后用 {bindInfo.provider} 一键登录。
+            注册过。输入该账号的密码，即可关联到你的账号上，之后用 {providerLabel(bindInfo.provider)} 一键登录。
           </div>
 
           <div>

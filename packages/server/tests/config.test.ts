@@ -38,6 +38,35 @@ describe('server security configuration', () => {
     expect(loadConfig()).toMatchObject({ devMode: true, jwtSecret: 'dev-secret' });
   });
 
+  it('accepts a deployment that only configures QQ', () => {
+    setProductionEnvironment('test-only-random-production-secret-1234567890');
+    vi.stubEnv('GITHUB_CLIENT_ID', '');
+    vi.stubEnv('GITHUB_CLIENT_SECRET', '');
+    vi.stubEnv('QQ_CLIENT_ID', 'qq-app-id');
+    vi.stubEnv('QQ_CLIENT_SECRET', 'qq-app-key');
+    expect(loadConfig()).toMatchObject({
+      oauth: {
+        github: { clientId: '', clientSecret: '' },
+        qq: { clientId: 'qq-app-id', clientSecret: 'qq-app-key' },
+      },
+    });
+  });
+
+  it('rejects a production deployment with no usable login channel', () => {
+    setProductionEnvironment('test-only-random-production-secret-1234567890');
+    vi.stubEnv('GITHUB_CLIENT_ID', '');
+    vi.stubEnv('GITHUB_CLIENT_SECRET', '');
+    expect(() => loadConfig()).toThrow('GITHUB_CLIENT_ID or QQ_CLIENT_ID');
+  });
+
+  it('keeps third-party login optional in development', () => {
+    vi.stubEnv('DEV_MODE', 'true');
+    vi.stubEnv('JWT_SECRET', 'dev-secret');
+    vi.stubEnv('GITHUB_CLIENT_ID', '');
+    vi.stubEnv('GITHUB_CLIENT_SECRET', '');
+    expect(loadConfig()).toMatchObject({ devMode: true, oauth: { qq: { clientId: '' } } });
+  });
+
   it('requires Redis in production so active games can survive a process restart', () => {
     setProductionEnvironment('test-only-random-production-secret-1234567890');
     vi.stubEnv('REDIS_URL', '');
