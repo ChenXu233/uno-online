@@ -4,6 +4,49 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)。
 
+## [0.16.0-beta.1] - 2026-12-03
+
+这是 0.16 系列的第二个测试版，主线是把第三方登录抽成渠道层并新增 QQ 互联登录。
+本次是**状态兼容发布**：`PROTOCOL_VERSION` 与 `RUNTIME_STATE_GENERATION` 都没有变化，
+Redis 运行时数据、进行中的对局和登录状态都会保留。
+
+### 新增
+
+- 新增 QQ 互联登录渠道（`graph.qq.com` OAuth2）：`QQ_CLIENT_ID` / `QQ_CLIENT_SECRET` 配齐后，
+  登录页自动出现「QQ 登录」。
+- 新增 `user_identities` 表承载「一个用户 N 个第三方身份」：一个第三方账号只对应一个用户，
+  一个用户每个渠道只绑一个；启动迁移会把旧的 `users.github_id` 回填成 `github` 渠道身份。
+- 登录页的第三方入口改由 `/api/auth/config` 下发，只有凭据齐全的渠道才会出现，前端不再写死 GitHub。
+- QQ 不提供账号名，建号时用 QQ 昵称清洗出合法用户名，重名自动追加数字后缀，之后可以自行改名。
+
+### 变更
+
+- 第三方登录统一走 `/api/auth/oauth/:provider` 与 `/api/auth/oauth/callback`：授权地址、`state` 和
+  client secret 都由服务端处理，`state` 10 分钟内一次性有效；旧的 `/api/auth/github`、
+  `/api/auth/callback`、`/api/auth/bind-github` 保留为兼容垫片，下个版本删除。
+- 生产环境不再强绑 GitHub：GitHub 或 QQ 至少配齐一个渠道就能启动，一个都没有仍然拒绝启动；
+  新增可选 `QQ_PROXY`，和 `GITHUB_PROXY` 一样按渠道单独配置出网代理。
+- 个人资料与后台用户页展示已绑定的第三方渠道，不再只显示 GitHub id。
+- 仓库分发与署名：README、大厅「源码」入口和文档内部链接统一指向 CNB 仓库
+  （cnb.cool/ChenXu233/uno-online），新增 `NOTICE` 写明上游作者、修改范围与 AGPL-3.0 源码获取方式。
+
+### 验证
+
+- 全仓格式、类型检查、生产构建与 1019 项测试通过（shared 460 / server 387 / client 66 / mcp 56 /
+  ai-sidecar 27 / e2e 13 / 发布脚本 10）；server 新增的 35 项覆盖 QQ 渠道、OAuth `state`、
+  身份表回填与第三方用户名清洗。
+- `pnpm release:check` 确认 Tag、根版本与七个 workspace 版本一致，CHANGELOG 与客户端 changelog 同步。
+- MCP 打包预检（`npm pack --dry-run`）只包含 `dist/index.js` 与 `package.json`，版本为 0.16.0-beta.1。
+
+### 部署注意
+
+- **本次是状态兼容发布**：不需要排空房间，也不需要清理 Redis；`JWT_SECRET` 保持不变即可保留登录状态，
+  重启后玩家刷新页面可以继续对局。
+- 首次启动会创建 `user_identities` 表并回填 GitHub 身份，建表与回填都幂等；`github_id` 列暂时保留，
+  方便回滚到上一个版本。
+- 生产必须至少保留一个渠道的凭据；只配 GitHub、不配 QQ 也能正常启动，登录页只显示 GitHub。
+- 本测试版不更新 Docker `latest`；测试通道使用 `beta` 或精确的 `v0.16.0-beta.1` 镜像。
+
 ## [0.16.0-beta.0] - 2026-11-29
 
 这是 0.16 系列的首个测试版。0.15 系列未发布正式版，本次因协议与运行时结构破坏性变更而升 minor：

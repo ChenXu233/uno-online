@@ -6,6 +6,16 @@ export interface ChangelogEntry {
 
 export const changelog: ChangelogEntry[] = [
   {
+    version: '0.16.0-beta.1',
+    date: '2026-12-03',
+    changes: [
+      '新增 QQ 登录：登录页会显示服务器已配置好的第三方登录渠道',
+      '同一账号可以绑定多个第三方渠道，个人资料里能看到已绑定的渠道',
+      '大厅右下角改为「源码」入口，指向 CNB 分发仓库',
+      '本次更新不清空进行中的房间与对局，刷新页面即可继续',
+    ],
+  },
+  {
     version: '0.16.0-beta.0',
     date: '2026-11-29',
     changes: [
