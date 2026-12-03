@@ -7,6 +7,8 @@ interface IdentityUserData {
   provider: OAuthProviderId;
   providerUid: string;
   username: string;
+  /** 渠道上的展示名（GitHub login、QQ 昵称）；缺省等于 username。 */
+  nickname?: string;
   avatarUrl: string | null;
 }
 
@@ -62,7 +64,7 @@ export async function createUserWithIdentity(data: IdentityUserData) {
         // github_id 只作为回滚保险继续写入，登录判定已改读 user_identities。
         githubId: data.provider === 'github' ? data.providerUid : null,
         username: data.username,
-        nickname: data.username,
+        nickname: data.nickname ?? data.username,
         avatarUrl: data.avatarUrl,
         role,
       })
@@ -74,7 +76,7 @@ export async function createUserWithIdentity(data: IdentityUserData) {
         provider: data.provider,
         providerUid: data.providerUid,
         userId: inserted.id,
-        displayName: data.username,
+        displayName: data.nickname ?? data.username,
         avatarUrl: data.avatarUrl,
       },
       trx,

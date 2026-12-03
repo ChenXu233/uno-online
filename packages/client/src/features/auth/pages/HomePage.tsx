@@ -7,6 +7,7 @@ import { Button } from '@/shared/components/ui/Button';
 import { Input } from '@/shared/components/ui/Input';
 import { User, Lock, KeyRound } from 'lucide-react';
 import AuthLayout from '../components/AuthLayout';
+import { ProviderIcon } from '../components/ProviderIcon';
 import { useBgm } from '@/shared/sound/useBgm';
 import { Turnstile } from 'react-turnstile';
 import { browserSupportsWebAuthn } from '@simplewebauthn/browser';
@@ -194,11 +195,7 @@ export default function HomePage() {
             href={oauthLoginUrl(provider.id)}
             className="w-full h-[76px] rounded-btn border border-primary/62 text-foreground bg-white/[0.03] flex justify-center items-center gap-3.5 text-[22px] font-extrabold no-underline shadow-[0_0_22px_rgba(246,190,62,0.12)] transition-all hover:bg-white/[0.06] hover:border-primary/80"
           >
-            {provider.id === 'github' && (
-              <svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                <path d="M12 .5A12 12 0 0 0 8.2 23.9c.6.1.8-.2.8-.6v-2c-3.3.7-4-1.4-4-1.4-.5-1.4-1.3-1.8-1.3-1.8-1.1-.8.1-.8.1-.8 1.2.1 1.9 1.3 1.9 1.3 1.1 1.8 2.8 1.3 3.4 1 .1-.8.4-1.3.8-1.6-2.6-.3-5.3-1.3-5.3-5.8 0-1.3.5-2.3 1.2-3.2-.1-.3-.5-1.6.1-3.2 0 0 1-.3 3.3 1.2a11.4 11.4 0 0 1 6 0C17.3 4.5 18.3 4.8 18.3 4.8c.6 1.6.2 2.9.1 3.2.8.9 1.2 1.9 1.2 3.2 0 4.5-2.7 5.5-5.3 5.8.5.4.9 1.1.9 2.2v4.1c0 .4.2.7.8.6A12 12 0 0 0 12 .5Z" />
-              </svg>
-            )}
+            <ProviderIcon providerId={provider.id} />
             {provider.label} 登录
           </a>
         ))}

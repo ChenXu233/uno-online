@@ -12,7 +12,7 @@ server/ai-sidecar/caddy 镜像、MCP npm 包与 GitHub Release 由版本 Tag 自
 
 ```bash
 cp .env.example .env
-# 编辑 .env：生产环境至少设置 DOMAIN、CADDY_SITE_ADDRESS、JWT_SECRET、GitHub OAuth 凭证
+# 编辑 .env：生产环境至少设置 DOMAIN、CADDY_SITE_ADDRESS、JWT_SECRET、一个第三方登录渠道的凭证
 
 docker compose pull
 docker compose up -d
@@ -144,9 +144,13 @@ docker compose --env-file .env.secrets up -d --no-deps --wait caddy
 
 - `DEV_MODE=false`：生产环境应关闭开发登录。
 - `JWT_SECRET`：必须设置为足够长的随机字符串。
-- `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET`：生产登录需要 GitHub OAuth；未配置时该渠道不出现。
-  第三方登录按渠道抽象，新增渠道只需在 `packages/server/src/auth/providers/` 加一个适配器并在
+- `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET`：GitHub OAuth 渠道，未配置时该渠道不出现。
+- `QQ_CLIENT_ID` / `QQ_CLIENT_SECRET`：QQ 互联渠道；在 [QQ 互联](https://connect.qq.com) 网站应用里取
+  `appid` / `appkey` 填这两项，未配置时该渠道不出现。
+- 第三方登录按渠道抽象，新增渠道只需在 `packages/server/src/auth/providers/` 加一个适配器并在
   `Config.oauth` 里补凭据，`/api/auth/config` 会自动按「凭据齐全才启用」下发。
+  **生产环境至少要配齐一个渠道**（GitHub 或 QQ），否则服务端拒绝启动；开发模式不要求。
+- `GITHUB_PROXY` / `QQ_PROXY`：可选；按渠道指定出网代理，服务器访问不到对应平台时使用。
 - `DATABASE_PATH`：SQLite 数据库路径，Docker 默认是 `/data/uno.db`。
 - `REDIS_URL`：生产环境必填；开发模式未设置时使用内存 KV。若设置 `REDIS_PASSWORD`，连接 URL 也必须包含同一密码。
 - `CADDY_SITE_ADDRESS`：Caddy 站点地址，可用域名或 `:80`。

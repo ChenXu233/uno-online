@@ -76,7 +76,7 @@ pnpm --filter admin dev
 - Admin: `http://localhost:5174`
 - Server: `http://localhost:3001`
 
-With `DEV_MODE=true`, GitHub OAuth is bypassed and any username can log in.
+With `DEV_MODE=true`, third-party login is bypassed and any username can log in. Production enables GitHub or QQ sign-in per channel.
 
 ## Common Commands
 

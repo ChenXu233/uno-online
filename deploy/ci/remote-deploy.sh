@@ -35,7 +35,7 @@ ROOM_IDLE_TIMEOUT_MS=7200000
 MUMBLE_ICE_ENABLED=false
 ENVEOF
   )
-  printf '!! 已生成 .env：生产模式还需要在 .env.secrets 里补 GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET\n' >&2
+  printf '!! 已生成 .env：生产模式还需要在 .env.secrets 里补第三方登录凭据（GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET 或 QQ_CLIENT_ID / QQ_CLIENT_SECRET）\n' >&2
 fi
 
 if [ ! -f .env.secrets ]; then
@@ -44,7 +44,7 @@ if [ ! -f .env.secrets ]; then
   (
     umask 077
     printf 'JWT_SECRET=%s\n' "$secret" > .env.secrets
-    printf 'GITHUB_CLIENT_ID=\nGITHUB_CLIENT_SECRET=\n' >> .env.secrets
+    printf 'GITHUB_CLIENT_ID=\nGITHUB_CLIENT_SECRET=\nQQ_CLIENT_ID=\nQQ_CLIENT_SECRET=\n' >> .env.secrets
   )
   unset secret
 fi

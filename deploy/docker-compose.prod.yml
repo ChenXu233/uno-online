@@ -43,7 +43,7 @@ services:
     depends_on:
       redis:
         condition: service_healthy
-    # .env 放非机密配置；.env.secrets 放 JWT_SECRET / GitHub OAuth 等
+    # .env 放非机密配置；.env.secrets 放 JWT_SECRET / 第三方登录凭据等
     env_file:
       - .env
       - .env.secrets

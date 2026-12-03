@@ -122,10 +122,14 @@ function registerProductionRoutes(fastify: FastifyInstance, ctx: PluginContext) 
     }
 
     const username = await resolveAvailableUsername(profile.username, profile.providerUid.slice(0, 8));
+    // QQ 这类渠道的中文昵称过不了本地用户名规则，但用户希望看到的就是它；
+    // 昵称不合法（超长、全是符号）时退回生成的用户名。
+    const nickname = validateNickname(profile.nickname).valid ? profile.nickname.trim() : username;
     const user = await createUserWithIdentity({
       provider: profile.provider,
       providerUid: profile.providerUid,
       username,
+      nickname,
       avatarUrl: profile.avatarUrl,
     });
     await markUserLogin(user.id);
@@ -277,7 +281,7 @@ function registerProductionRoutes(fastify: FastifyInstance, ctx: PluginContext) 
 
   /**
    * 所有渠道共用一个回调地址：state 里已经记录了 provider，
-   * 新增渠道不需要在 GitHub/QQ/B 站后台多注册一个 redirect_uri。
+   * 新增渠道不需要在 GitHub/QQ 后台多注册一个 redirect_uri。
    */
   fastify.post<{ Body: { code: string; state: string } }>('/auth/oauth/callback', async (request, reply) => {
     const { code, state } = request.body;

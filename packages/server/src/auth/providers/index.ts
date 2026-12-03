@@ -1,10 +1,11 @@
 import type { Config } from '../../config.js';
 import { githubProvider } from './github.js';
+import { qqProvider } from './qq.js';
 import type { OAuthProvider, OAuthProviderId } from './types.js';
 
 export type { OAuthProfile, OAuthProvider, OAuthProviderId } from './types.js';
 
-const PROVIDERS: readonly OAuthProvider[] = [githubProvider];
+const PROVIDERS: readonly OAuthProvider[] = [githubProvider, qqProvider];
 
 export function listEnabledProviders(config: Config): OAuthProvider[] {
   return PROVIDERS.filter(provider => provider.enabled(config));

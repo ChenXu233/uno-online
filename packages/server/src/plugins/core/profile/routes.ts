@@ -77,7 +77,7 @@ export function registerProfileRoutes(fastify: FastifyInstance, ctx: PluginConte
         username: user.username,
         nickname: user.nickname,
         avatarUrl: resolveAvatar(user),
-        // 已绑定的第三方渠道；后续接 QQ/B 站时这里会自然变长。
+        // 已绑定的第三方渠道（github / qq），接新渠道时这里自然变长。
         identities: identities.map(item => ({ provider: item.provider, displayName: item.displayName })),
         role: currentUserRole(user.role),
       },
