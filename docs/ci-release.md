@@ -62,6 +62,7 @@ workflow 不直接部署”不等于“生产永远需要手工部署”：兼�
 | MCP npm 发布（OIDC）                      | 是（`release.yml`） | 否                            |
 | Docker Hub 镜像 `djkcyl/uno-online-*`     | 是（`release.yml`） | 否                            |
 | 国内制品库镜像 `docker.cnb.cool/<slug>/*` | 否                  | 是（`.cnb.yml`）              |
+| GitHub 代码镜像（`main` / `v*` → fork）   | 否                  | 是（`github-mirror` 流水线）  |
 | 直接部署生产                              | 否                  | 是（`v*` Tag → `deploy` job） |
 
 - **触发与 Tag**：`main` 分支 push 构建并推送 `server`、`ai-sidecar`、`caddy`、`mumble-gateway`
@@ -143,6 +144,22 @@ SSH 到腾讯云服务器，同步 compose 与远程脚本，拉镜像、滚动�
 踢掉所有活跃房间**。这类版本要先把密钥仓库里的 `uno-deploy.yml` 临时改名为别的（或删掉
 `SSH_HOST`），让 `deploy` job 失败跳过，走维护窗口手动部署——详见
 [部署文档](deployment.md) 的破坏性发布步骤。不要把它当成"打了 Tag 就一定安全"。
+
+### GitHub 代码镜像（CNB → GitHub）
+
+CNB 是主场，GitHub fork 只做**代码镜像**：`main` 与 `v*` Tag 的提交历史会自动同步过去，
+但不在 GitHub 创建 Release，也不触发 GitHub Actions（fork 的 workflow 未启用）。
+
+- **流水线**：`.cnb.yml` 里 `main.push` 与 `v*` Tag 各有一条独立的 `github-mirror`，与镜像构建
+  并发执行，并设了 `allowFailure: true`——镜像出问题不会把构建或部署染红。
+- **脚本**：[`deploy/ci/mirror.sh`](../deploy/ci/mirror.sh)。`main` push 推 `refs/heads/main`，
+  Tag push 推该 Tag 再推 `main`；其它分支不镜像。token 只放进 `http.extraheader`，不进 URL 和日志。
+- **凭据**：私有密钥仓库 `ChenXu233/secrets` 的 `uno-mirror.yml`，模板见
+  [`deploy/env/mirror-secrets.example.yml`](../deploy/env/mirror-secrets.example.yml)。
+  用 fine-grained PAT（Repository access 只选 `ChenXu233/uno-online`，Permissions 只给
+  `Contents: Read and write`）。没配时流水线只打印提示并跳过。
+- **不回退**：GitHub 侧如果有领先提交，普通 `git push` 会被拒绝；脚本不带 `--force`，
+  先处理掉 GitHub 侧再重跑。已经发布的 Tag 不要移动，代码变更走新版本。
 
 ## 一次性配置
 

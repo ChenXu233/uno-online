@@ -4,15 +4,15 @@
 #
 # 职责边界（先读这段再改文件）：
 #
-#   1. 本流水线只做两件事：构建镜像、推送到 CNB 自带 Docker 制品库
+#   1. 构建镜像并推送到 CNB 自带 Docker 制品库
 #      docker.cnb.cool/<CNB_REPO_SLUG_LOWERCASE>/<镜像名>。
-#   2. 它没有任何部署步骤：不 SSH、不调 Komodo、不跑 docker compose。
-#      生产上线仍然由生产 Komodo 手动 Check/Deploy 或计划任务决定。
-#      因此 Flip 这类破坏性变更（PROTOCOL_VERSION / RUNTIME_STATE_GENERATION 递增）
-#      不会因为合并到 main 或推送 Tag 就自动上线：镜像只是「就绪」，
-#      什么时候切、要不要排空房间，由运维在维护窗口里手动决定。
-#   3. 与 GitHub Actions 的分工：GitHub 负责校验、测试与 Docker Hub 制品；
-#      CNB 负责国内镜像构建，不依赖 Docker Hub 代理。两边都不直接部署生产。
+#   2. `v*` Tag push 在镜像推送完成后部署到腾讯云（见文件后半段的 deploy stage）；
+#      `main` push 只构建镜像，不动生产。
+#   3. 把 `main` 与 `v*` Tag 的代码镜像到 GitHub fork（github-mirror 流水线）：
+#      只同步提交历史，不建 GitHub Release，也不触发 GitHub Actions。
+#
+# 与 GitHub Actions 的分工：GitHub 负责校验、测试与 Docker Hub 制品；
+# CNB 负责国内镜像构建、生产部署与 GitHub 代码镜像。
 #
 # 零密钥配置：声明 services: [docker] 后，CNB 会注入 dind 并自动 docker login 到
 # 制品库镜像源，因此下面不需要任何 docker 账号 / access token。
@@ -86,6 +86,29 @@ main:
               .
             docker push "$image:main"
             docker push "$image:$sha_tag"
+
+    # ------------------------------------------------------------------
+    # GitHub 代码镜像（CNB 是主场，GitHub 只收代码）
+    #
+    # 只同步 main 的提交历史：不建 GitHub Release，也不触发 GitHub Actions。
+    # 凭据在私有密钥仓库 ChenXu233/secrets 的 uno-mirror.yml（模板见
+    # deploy/env/mirror-secrets.example.yml），token 需要目标仓库的
+    # Contents: Read and write。
+    # 未配置凭据时 mirror.sh 只告警跳过；allowFailure 保证镜像出问题不会
+    # 把整条流水线染红。
+    # ------------------------------------------------------------------
+    - name: github-mirror
+      allowFailure: true
+      stages:
+        - name: sync
+          image: alpine:3.20
+          imports:
+            - https://cnb.cool/ChenXu233/secrets/-/blob/main/uno-mirror.yml
+          env:
+            GITHUB_MIRROR_REPO: ChenXu233/uno-online
+          script:
+            - apk add --no-cache git
+            - sh deploy/ci/mirror.sh
 
 # ----------------------------------------------------------------------------
 # 版本 Tag push：打精确版本 Tag，并按预发布与否更新 latest / beta 通道。
@@ -167,3 +190,21 @@ main:
               .
             docker push "$image:$tag"
             docker push "$image:$channel"
+
+    # ------------------------------------------------------------------
+    # GitHub 代码镜像：Tag 本身 + main 一起同步过去。
+    # Tag 推送是发布动作，镜像只保证 GitHub 侧代码一致，不会在 GitHub
+    # 上创建 Release，也不会触发 fork 的 workflow。
+    # ------------------------------------------------------------------
+    - name: github-mirror
+      allowFailure: true
+      stages:
+        - name: sync
+          image: alpine:3.20
+          imports:
+            - https://cnb.cool/ChenXu233/secrets/-/blob/main/uno-mirror.yml
+          env:
+            GITHUB_MIRROR_REPO: ChenXu233/uno-online
+          script:
+            - apk add --no-cache git
+            - sh deploy/ci/mirror.sh

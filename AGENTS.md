@@ -21,6 +21,9 @@ pnpm monorepo，共七个包：
 根目录 `NOTICE`；README 与客户端大厅的源码入口必须指向本 fork 仓库，不要改回上游链接。`docs/ci-release.md`
 描述的是上游 GitHub 发布体系，本 fork 只跑 CNB 流水线。
 
+`main` 与 `v*` Tag 由 CNB 流水线自动镜像到 GitHub fork（`deploy/ci/mirror.sh`）；GitHub 侧只做代码镜像，
+不创建 Release，也不跑 GitHub Actions。
+
 ## 文档与事实来源
 
 通用开发约束以本文件为准。领域文档如下：
